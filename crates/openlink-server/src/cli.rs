@@ -47,7 +47,7 @@ impl SessionArgs {
             test_image: None,
             test_pattern: false,
             ffmpeg: None,
-            codec: "hevc_nvenc".into(),
+            codec: "hevc_vaapi".into(),
             bitrate_mbps: 20,
             fps: 30,
             refresh_hz: 90,
@@ -88,8 +88,8 @@ pub struct SessionArgs {
     /// Path to ffmpeg for `--test-pattern`.
     #[arg(long, env = "OPENLINK_FFMPEG")]
     pub ffmpeg: Option<std::path::PathBuf>,
-    /// ffmpeg HEVC encoder for `--test-pattern` (hevc_nvenc, hevc_amf, hevc_qsv, libx265, ...).
-    #[arg(long, default_value = "hevc_nvenc")]
+    /// ffmpeg HEVC encoder for `--test-pattern`: hevc_vaapi, or libx265 for software encoding.
+    #[arg(long, default_value = "hevc_vaapi")]
     pub codec: String,
     /// Video bit rate in Mb/s for `--test-pattern`.
     #[arg(long, default_value_t = 20)]
@@ -174,32 +174,6 @@ pub enum Command {
     Ctl {
         /// status, pair, confirm, reject, cancel or stop
         request: String,
-    },
-    /// Check that this PC has what OpenLink needs (audio devices, SteamVR, the driver, a pairing).
-    /// Changes nothing.
-    Doctor,
-    /// Plug the virtual USB headset into Windows without a headset session, to test it.
-    /// Prints the audio levels each second.
-    UsbAudio {
-        /// Do not take over the default recording device.
-        #[arg(long)]
-        no_mic: bool,
-        /// Do not take over the default playback or recording device.
-        #[arg(long)]
-        keep_default_devices: bool,
-        /// Feed a 440 Hz tone to the microphone instead of silence.
-        #[arg(long, conflicts_with = "no_mic")]
-        tone: bool,
-        /// Detach and exit after this many seconds (default: until Ctrl-C).
-        #[arg(long)]
-        seconds: Option<u64>,
-    },
-    /// Install what `doctor` found missing (Windows). Shows the plan and asks first.
-    Setup {
-        /// Folder of the OpenLink SteamVR driver to register (contains driver.vrdrivermanifest).
-        /// Default: an `openlink` folder shipped next to this program.
-        #[arg(long)]
-        driver_dir: Option<std::path::PathBuf>,
     },
     /// Advertise this PC to headsets over mDNS until interrupted (diagnostic).
     /// Only advertises: nothing accepts connections yet, so a headset that selects it will fail.

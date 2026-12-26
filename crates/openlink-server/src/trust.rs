@@ -1,10 +1,10 @@
 //! Persistent trust record for the paired headset, stored only in per-user
-//! protected storage: Windows Credential Manager (DPAPI-protected) or the
-//! Linux Secret Service via the `keyring` crate. Nothing here is ever written
+//! protected storage: the Secret Service (GNOME Keyring, KWallet) via the
+//! `keyring` crate. Nothing here is ever written
 //! to the repository, logs or CI artifacts.
 //!
 //! Headless fallback: a `0600` file in the user's state directory, used only
-//! when the operator explicitly sets `OPENLINK_STORE=file` (Unix only). It is
+//! when the operator explicitly sets `OPENLINK_STORE=file`. It is
 //! access-controlled but **not encrypted**; the choice is never made silently.
 //! If protected storage is unavailable and the fallback is not requested, the
 //! operation fails with guidance instead of degrading.
@@ -304,27 +304,6 @@ impl RawStore for FileStore {
             Err(e) => Err(io(e)),
         }
     }
-}
-
-#[cfg(not(unix))]
-impl RawStore for FileStore {
-    fn get(&self) -> Result<Option<Vec<u8>>, StoreError> {
-        Err(non_unix())
-    }
-    fn put(&self, _: &[u8]) -> Result<(), StoreError> {
-        Err(non_unix())
-    }
-    fn remove(&self) -> Result<bool, StoreError> {
-        Err(non_unix())
-    }
-}
-
-#[cfg(not(unix))]
-fn non_unix() -> StoreError {
-    StoreError::Unavailable(
-        "OPENLINK_STORE=file is only supported on Unix; use the Windows Credential Manager store"
-            .into(),
-    )
 }
 
 #[cfg(unix)]

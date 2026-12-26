@@ -42,18 +42,12 @@ pub fn default_dir() -> Result<PathBuf, String> {
     if let Some(d) = std::env::var_os("OPENLINK_LINK_DIR") {
         return Ok(PathBuf::from(d));
     }
-    if cfg!(windows) {
-        std::env::var_os("LOCALAPPDATA")
-            .map(|d| PathBuf::from(d).join("OpenLink"))
-            .ok_or_else(|| "LOCALAPPDATA is not set; set OPENLINK_LINK_DIR".into())
-    } else {
-        unix_state_dir(
-            std::env::var_os("XDG_STATE_HOME").map(PathBuf::from),
-            std::env::var_os("HOME").map(PathBuf::from),
-        )
-        .map(|d| d.join("openlink"))
-        .ok_or_else(|| "neither XDG_STATE_HOME nor HOME is set; set OPENLINK_LINK_DIR".into())
-    }
+    unix_state_dir(
+        std::env::var_os("XDG_STATE_HOME").map(PathBuf::from),
+        std::env::var_os("HOME").map(PathBuf::from),
+    )
+    .map(|d| d.join("openlink"))
+    .ok_or_else(|| "neither XDG_STATE_HOME nor HOME is set; set OPENLINK_LINK_DIR".into())
 }
 
 /// The XDG state directory: `XDG_STATE_HOME` if it is an absolute path, else `HOME/.local/state`.
@@ -82,21 +76,14 @@ fn private_dir(dir: &Path) -> std::io::Result<()> {
 }
 
 fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(path)?;
-        f.write_all(text.as_bytes())
-    }
-    #[cfg(not(unix))]
-    {
-        std::fs::write(path, text)
-    }
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)?;
+    f.write_all(text.as_bytes())
 }
 
 fn same_token(a: &[u8; TOKEN_LEN], b: &[u8; TOKEN_LEN]) -> bool {

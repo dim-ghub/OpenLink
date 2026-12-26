@@ -5,6 +5,9 @@
 //! with an explicit "not implemented" error and a distinct exit code; they
 //! never print success.
 
+#[cfg(not(target_os = "linux"))]
+compile_error!("OpenLink currently supports Linux only.");
+
 pub mod audio_capture;
 pub mod audio_mic;
 pub mod audio_system;
@@ -14,7 +17,6 @@ pub mod console;
 pub mod control_session;
 pub mod correlator;
 pub mod discovery;
-pub mod doctor;
 pub mod driver_feed;
 pub mod driver_link_io;
 pub mod encoder;
@@ -29,11 +31,8 @@ pub mod pairing_driver;
 pub mod pairing_machine;
 pub mod rate_governor;
 pub mod service;
-pub mod setup;
 pub mod supervisor;
 pub mod trust;
-pub mod usb_audio;
-pub mod usb_audio_cmd;
 
 use std::process::ExitCode;
 

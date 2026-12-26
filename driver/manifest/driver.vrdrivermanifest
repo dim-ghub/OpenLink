@@ -2,6 +2,6 @@
   "alwaysActivate": false,
   "name": "openlink",
   "resourceOnly": false,
-  "redirectsDisplay": true,
+  "redirectsDisplay": false,
   "directory": ""
 }

@@ -1,16 +1,13 @@
 //! A live HEVC source for the video topic: a generated test pattern encoded by an external
 //! `ffmpeg` process.
 //!
-//! `unsafe` is forbidden in this workspace, so GPU encoders are used through `ffmpeg`
-//! (`hevc_nvenc`, `hevc_amf`, `hevc_qsv`, `hevc_vaapi`, or software `libx265`) rather than in
-//! process. The command mirrors the prototype's low-latency settings (intra-only, no
-//! B-frames, constant bit rate); packet sizes come from `framecrc` on stderr, so a picture is
-//! available the moment the encoder emits it.
+//! The encoder runs out of process (`hevc_vaapi`, or software `libx265`) so the server needs no
+//! `unsafe` code. Settings are low latency: intra-only, no B-frames, constant bit rate. Packet
+//! sizes are read from `framecrc` output on stderr, so each picture is available as soon as the
+//! encoder emits it.
 //!
-//! Status: the pure parts (pattern, size parsing, command line) are unit-tested. The encoder
-//! itself is exercised by an ignored test that needs `ffmpeg` (run with `libx265`, `hevc_nvenc`
-//! and, on Linux with an AMD GPU, `hevc_vaapi`); live frames have been shown on a headset
-//! (Quest 3 on Linux, and earlier on Windows). No frame rate, bit rate or latency has been measured.
+//! The command line, pattern and size parsing are unit tested; an ignored test runs `ffmpeg`
+//! itself.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -30,7 +27,7 @@ const MAX_PACKET: usize = 16 * 1024 * 1024;
 #[derive(Debug, Clone)]
 pub struct EncoderConfig {
     pub ffmpeg: PathBuf,
-    /// An ffmpeg HEVC encoder name, for example `hevc_nvenc`.
+    /// An ffmpeg HEVC encoder name, for example `hevc_vaapi`.
     pub codec: String,
     pub bitrate_mbps: u32,
     pub fps: u32,
@@ -115,26 +112,8 @@ impl EncoderConfig {
         a.extend(
             ["-g", "1", "-bf", "0"].map(String::from), // every picture decodable on its own
         );
-        if self.codec.ends_with("nvenc") {
-            a.extend(
-                [
-                    "-preset",
-                    "p1",
-                    "-tune",
-                    "ull",
-                    "-delay",
-                    "0",
-                    "-zerolatency",
-                    "1",
-                ]
-                .map(String::from),
-            );
-        }
-        // Rate-control option names differ: VA-API uses `-rc_mode`, NVENC and AMF use `-rc`.
         if vaapi {
             a.extend(["-rc_mode", "CBR"].map(String::from));
-        } else {
-            a.extend(["-rc", "cbr"].map(String::from));
         }
         a.extend(
             [
@@ -347,7 +326,7 @@ mod tests {
     fn cfg() -> EncoderConfig {
         EncoderConfig {
             ffmpeg: "ffmpeg".into(),
-            codec: "hevc_nvenc".into(),
+            codec: "hevc_vaapi".into(),
             bitrate_mbps: 20,
             fps: 30,
         }
@@ -392,22 +371,18 @@ mod tests {
     fn the_command_is_intra_only_and_low_latency_with_the_chosen_codec() {
         let a = cfg().args();
         let at = |flag: &str| a.iter().position(|x| x == flag).map(|i| a[i + 1].as_str());
-        assert_eq!(at("-c:v"), Some("hevc_nvenc"));
+        assert_eq!(at("-c:v"), Some("hevc_vaapi"));
         assert_eq!(at("-g"), Some("1"));
         assert_eq!(at("-bf"), Some("0"));
         assert_eq!(at("-b:v"), Some("20M"));
         assert_eq!(at("-framerate"), Some("30"));
         assert_eq!(at("-video_size"), Some("1920x1088"));
-        assert!(a.contains(&"-zerolatency".to_string()));
         let sw = EncoderConfig {
             codec: "libx265".into(),
             ..cfg()
         }
         .args();
-        assert!(
-            !sw.contains(&"-zerolatency".to_string()),
-            "nvenc-only options"
-        );
+        assert!(!sw.contains(&"-rc_mode".to_string()), "VA-API-only options");
     }
 
     #[test]
@@ -429,7 +404,6 @@ mod tests {
         assert_eq!(at("-pix_fmt"), None, "surfaces, not a CPU pixel format");
         assert_eq!(at("-g"), Some("1"));
         assert_eq!(at("-c:v"), Some("hevc_vaapi"));
-        assert_eq!(cfg().args().iter().filter(|x| *x == "-rc").count(), 1);
     }
 
     #[test]

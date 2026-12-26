@@ -158,11 +158,6 @@ impl MicOutput {
         MicSink(Box::new(move |bytes| lock(&buffer).push_i16(bytes)))
     }
 
-    /// Puts the samples into a buffer that somebody else plays from.
-    pub fn to_buffer(buffer: Arc<Mutex<JitterBuffer>>) -> Self {
-        Self { buffer, pipe: None }
-    }
-
     /// Pipes the raw samples into a command's standard input (`pacat` on Linux).
     pub fn to_command(mut command: std::process::Command) -> Result<Self, String> {
         use std::io::Write as _;
