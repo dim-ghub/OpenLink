@@ -1,0 +1,21 @@
+[plugin]
+id = "unlink"
+name = "Unlink"
+version = "0.1.0"
+author = "Unlink contributors"
+description = "Starts the Unlink server (Quest wireless PC VR) with Steam and lets you pair a headset."
+
+[backend]
+entry = "backend/main.lua"
+sources = ["backend/**/*.lua"]
+
+[frontend]
+entry = "frontend/index.tsx"
+
+[compiler]
+# auto: build straight into this PC's Millennium plugin folder.
+output_path = "auto"
+
+[dev]
+auto_restart = true
+reload_steamui_when = "both"

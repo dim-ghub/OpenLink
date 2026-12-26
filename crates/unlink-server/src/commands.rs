@@ -40,6 +40,8 @@ fn execute(
         Command::Pair { session } => crate::pair_cmd::pair(session, out, err),
         Command::Run { session } => crate::pair_cmd::run(session, out, err),
         Command::Status => status(open, out, err),
+        Command::Service { session } => crate::service::serve(session, out, err),
+        Command::Ctl { request } => crate::service::ctl(request, out, err),
         Command::Forget => forget(open, out, err),
         Command::Doctor => {
             let stored = open()
@@ -87,6 +89,8 @@ fn execute(
                 Command::Pair { .. }
                 | Command::Run { .. }
                 | Command::Status
+                | Command::Service { .. }
+                | Command::Ctl { .. }
                 | Command::Forget
                 | Command::Doctor
                 | Command::Setup { .. }

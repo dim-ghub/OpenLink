@@ -66,7 +66,7 @@ impl SessionArgs {
 }
 
 /// Options shared by `pair` and `run`.
-#[derive(Debug, clap::Args, PartialEq, Eq)]
+#[derive(Debug, Clone, clap::Args, PartialEq, Eq)]
 pub struct SessionArgs {
     /// This PC's IPv4 address on the headset's network (default: the address of the interface
     /// this PC uses to reach the local network).
@@ -161,6 +161,19 @@ pub enum Command {
     Run {
         #[command(flatten)]
         session: SessionArgs,
+    },
+    /// Run in the background for a front end such as the Steam (Millennium) plugin: serve the
+    /// paired headset with the SteamVR driver link, restarting as needed, and pair a new headset
+    /// when asked. Controlled with `unlink ctl`. Linux and other Unix systems.
+    Service {
+        #[command(flatten)]
+        session: SessionArgs,
+    },
+    /// Send a request to the running `unlink service` and print its answer as one JSON line:
+    /// status, pair, confirm, reject, cancel or stop.
+    Ctl {
+        /// status, pair, confirm, reject, cancel or stop
+        request: String,
     },
     /// Check that this PC has what Unlink needs (audio devices, SteamVR, the driver, a pairing).
     /// Changes nothing.
