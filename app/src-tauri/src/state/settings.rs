@@ -103,8 +103,8 @@ impl Settings {
     }
 
     /// The options the server engine starts with.
-    pub fn session_args(&self, audio_available: bool) -> unlink_server::cli::SessionArgs {
-        let mut a = unlink_server::cli::SessionArgs::for_app();
+    pub fn session_args(&self, audio_available: bool) -> openlink_server::cli::SessionArgs {
+        let mut a = openlink_server::cli::SessionArgs::for_app();
         a.refresh_hz = u32::from(self.refresh_rate_hz);
         a.video_mbps = Some(u32::from(self.bitrate_mbps));
         a.eye_size = Some(self.quality.eye_size());
@@ -184,7 +184,7 @@ mod tests {
 
     #[test]
     fn saved_settings_round_trip_and_missing_fields_default() {
-        let dir = std::env::temp_dir().join(format!("unlink-settings-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("openlink-settings-test-{}", std::process::id()));
         let s = Settings {
             bitrate_mbps: 120,
             quality: Quality::Sharp,

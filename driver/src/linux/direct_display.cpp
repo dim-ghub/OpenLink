@@ -46,11 +46,11 @@ DirectDisplay::~DirectDisplay() {
 
 bool DirectDisplay::Prepare() {
     if (prepared_) return true;
-    if (!alloc_.init([this](const std::string& m) { log(("Unlink " + m).c_str()); })) {
-        log("Unlink: this GPU cannot share images with SteamVR (Vulkan DMA-BUF export).");
+    if (!alloc_.init([this](const std::string& m) { log(("OpenLink " + m).c_str()); })) {
+        log("OpenLink: this GPU cannot share images with SteamVR (Vulkan DMA-BUF export).");
         return false;
     }
-    const char* forced = std::getenv("UNLINK_VAAPI_DEVICE");
+    const char* forced = std::getenv("OPENLINK_VAAPI_DEVICE");
     render_node_ = forced && *forced ? forced : alloc_.render_node();
     if (render_node_.empty()) render_node_ = "/dev/dri/renderD128";
     prepared_ = true;
@@ -63,7 +63,7 @@ bool DirectDisplay::Prepare() {
 bool DirectDisplay::connect_ipc() {
     if (ipc_) return true;
     ipc_ = ipc_resource_manager();
-    if (!ipc_) log("Unlink: SteamVR's resource manager (" "IVRIPCResourceManagerClient_004" ") is missing.");
+    if (!ipc_) log("OpenLink: SteamVR's resource manager (" "IVRIPCResourceManagerClient_004" ") is missing.");
     return ipc_ != nullptr;
 }
 
@@ -75,7 +75,7 @@ void DirectDisplay::CreateSwapTextureSet(uint32_t pid, const SwapTextureSetDesc_
     const uint32_t drm = drm_format_for(format);
     if (!drm) {
         char line[96];
-        std::snprintf(line, sizeof(line), "Unlink: unsupported swap texture format %u.", desc->nFormat);
+        std::snprintf(line, sizeof(line), "OpenLink: unsupported swap texture format %u.", desc->nFormat);
         log(line);
         return;
     }
@@ -101,7 +101,7 @@ void DirectDisplay::CreateSwapTextureSet(uint32_t pid, const SwapTextureSetDesc_
         a.plane_count = 1;
         a.plane[0] = {img.offset, img.stride, img.fd};
         ok = ipc_->ImportDmabuf(vr::VRApplication_Scene, &a, &set.handles[i]);
-        if (!ok) log("Unlink: SteamVR refused a shared image (ImportDmabuf).");
+        if (!ok) log("OpenLink: SteamVR refused a shared image (ImportDmabuf).");
     }
     std::unique_lock<std::mutex> lock(sets_mutex_);
     if (!ok) {
@@ -110,7 +110,7 @@ void DirectDisplay::CreateSwapTextureSet(uint32_t pid, const SwapTextureSetDesc_
     }
     for (int i = 0; i < 3; ++i) out->rSharedTextureHandles[i] = set.handles[i];
     char line[128];
-    std::snprintf(line, sizeof(line), "Unlink swap textures %ux%u format %u ready (modifier 0x%llx).", desc->nWidth,
+    std::snprintf(line, sizeof(line), "OpenLink swap textures %ux%u format %u ready (modifier 0x%llx).", desc->nWidth,
                   desc->nHeight, desc->nFormat, (unsigned long long)set.images[0].modifier);
     log(line);
     sets_.push_back(std::move(set));
@@ -231,9 +231,9 @@ bool DirectDisplay::ensure_encoder() {
     }
     char line[256];
     if (encoder_)
-        std::snprintf(line, sizeof(line), "Unlink encoder %s ready at %ux%u.", encoder_->name(), width_, height_);
+        std::snprintf(line, sizeof(line), "OpenLink encoder %s ready at %ux%u.", encoder_->name(), width_, height_);
     else
-        std::snprintf(line, sizeof(line), "Unlink has no encoder: %s. Frames are dropped.", reason.c_str());
+        std::snprintf(line, sizeof(line), "OpenLink has no encoder: %s. Frames are dropped.", reason.c_str());
     log(line);
     return encoder_ != nullptr;
 }
@@ -310,7 +310,7 @@ void DirectDisplay::worker() {
         if (!ok) {
             ++failed_;
             if (failed_.load() <= 5 || failed_.load() % 500 == 0) {
-                const std::string line = "Unlink encoder error: " + error;
+                const std::string line = "OpenLink encoder error: " + error;
                 log(line.c_str());
             }
             need_keyframe_ = true;

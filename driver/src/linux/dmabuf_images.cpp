@@ -52,7 +52,7 @@ DmabufAllocator::~DmabufAllocator() {
 bool DmabufAllocator::init(Log sink) {
     log_ = std::move(sink);
     VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
-    app.pApplicationName = "unlink-driver";
+    app.pApplicationName = "openlink-driver";
     app.apiVersion = VK_API_VERSION_1_2;
     VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
     ici.pApplicationInfo = &app;

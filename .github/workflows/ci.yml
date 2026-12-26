@@ -91,5 +91,5 @@ jobs:
       - name: Interop with the Rust driver-link listener
         shell: pwsh
         run: |
-          $env:UNLINK_CPP_INTEROP_EXE = Join-Path $PWD "target/driver-build/interop_client.exe"
-          cargo test -p unlink-server --test cpp_interop --locked -- --ignored
+          $env:OPENLINK_CPP_INTEROP_EXE = Join-Path $PWD "target/driver-build/interop_client.exe"
+          cargo test -p openlink-server --test cpp_interop --locked -- --ignored

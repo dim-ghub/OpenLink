@@ -123,7 +123,7 @@ void render_panel(const stats::Shared& s, uint8_t* rgba) {
     HGDIOBJ old_font = SelectObject(dc, title);
 
     // Header: the name, and whether the server is connected.
-    text(dc, 32, 24, L"Unlink", kText);
+    text(dc, 32, 24, L"OpenLink", kText);
     SelectObject(dc, body);
     text(dc, W - 32, 30, s.connected ? L"connected" : L"waiting for the server", s.connected ? kBlueSoft : kBad, TA_RIGHT);
 

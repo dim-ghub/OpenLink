@@ -12,7 +12,7 @@ needed. Nothing here has been tried on NVIDIA or Intel, on X11, or with a game r
   `VRInitError_Compositor_CannotDRMLeaseDisplay`).
 - **Environment variables set by the driver.** `vrserver` does not start `vrcompositor` with its own
   environment, so a driver cannot switch on a Vulkan layer in the compositor by `setenv`. (Other
-  projects inject a capture layer by replacing the `vrcompositor` binary; Unlink does not need to.)
+  projects inject a capture layer by replacing the `vrcompositor` binary; OpenLink does not need to.)
 
 ## What works: driver direct mode with DMA-BUF swap textures
 
@@ -79,9 +79,9 @@ it (newest frame wins) and sends it over the driver link. The pose goes through 
 `RenderMatch` as on Windows, so the echoed pose is the tracking sample the picture was rendered
 from. `PostPresent()` paces the compositor to the refresh rate, one period after the previous
 wake (pacing to fixed period boundaries halved the rate whenever a frame ran slightly late).
-The encoder uses the GPU the images live on (`VK_EXT_physical_device_drm`; `UNLINK_VAAPI_DEVICE`
-overrides). The token file is under the home directory, `$XDG_STATE_HOME/unlink` or
-`~/.local/state/unlink`, because vrserver's `/run/user` is private to its container.
+The encoder uses the GPU the images live on (`VK_EXT_physical_device_drm`; `OPENLINK_VAAPI_DEVICE`
+overrides). The token file is under the home directory, `$XDG_STATE_HOME/openlink` or
+`~/.local/state/openlink`, because vrserver's `/run/user` is private to its container.
 
 Verified on one AMD RX 6700 XT, SteamVR on Wayland, with a stand-in for the server (a script that
 speaks the driver link, sends a fixed head pose so the compositor renders, and saves the pictures;

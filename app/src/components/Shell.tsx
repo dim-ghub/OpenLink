@@ -43,7 +43,7 @@ export function Shell({
   return (
     <>
       <div className="drag-strip" onMouseDown={drag} />
-      <img className="brand" src={logo} alt="Unlink" draggable={false} />
+      <img className="brand" src={logo} alt="OpenLink" draggable={false} />
 
       <nav className="sidebar" aria-label="Main">
         {/* Items have a fixed stride, so the shared pill is a pure translate. */}

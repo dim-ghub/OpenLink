@@ -1,6 +1,6 @@
 {
   "alwaysActivate": false,
-  "name": "unlink_probe",
+  "name": "openlink_probe",
   "resourceOnly": false,
   "redirectsDisplay": false,
   "directory": ""

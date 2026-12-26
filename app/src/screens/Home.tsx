@@ -10,10 +10,10 @@ import { useGameArt } from "../hooks/useGameArt";
 import type { Snapshot } from "../services/types";
 
 const SLIDES: { eyebrow: string; title: string; action: string; icon: IconName; to: string }[] = [
-  { eyebrow: "Open Source", title: "Welcome to Unlink", action: "Pair headset", icon: "wifi", to: "/setup" },
+  { eyebrow: "Open Source", title: "Welcome to OpenLink", action: "Pair headset", icon: "wifi", to: "/setup" },
   { eyebrow: "Headsets", title: "Your headset, wirelessly.", action: "Manage headsets", icon: "headset", to: "/headsets" },
   { eyebrow: "Steam", title: "Your PC games. One library.", action: "Open library", icon: "library", to: "/library" },
-  { eyebrow: "About Unlink", title: "PC VR, without the extra app.", action: "Open settings", icon: "settings", to: "/settings" },
+  { eyebrow: "About OpenLink", title: "PC VR, without the extra app.", action: "Open settings", icon: "settings", to: "/settings" },
 ];
 
 function helpCopy(snapshot: Snapshot) {
@@ -23,7 +23,7 @@ function helpCopy(snapshot: Snapshot) {
   const paired = snapshot.headsets.paired[0];
   if (paired)
     return { title: `${paired.name} is paired`, body: "Connect your headset to start playing.", note: "Open Air Link on your Quest to start a session.", action: "Manage headsets", to: "/headsets" };
-  return { title: "Ready to connect?", body: "Pair your Quest to get started with Unlink.", note: "Keep your headset nearby and compare the pairing code.", action: "Pair headset", to: "/setup" };
+  return { title: "Ready to connect?", body: "Pair your Quest to get started with OpenLink.", note: "Keep your headset nearby and compare the pairing code.", action: "Pair headset", to: "/setup" };
 }
 
 export function Home({ snapshot }: { snapshot: Snapshot }) {

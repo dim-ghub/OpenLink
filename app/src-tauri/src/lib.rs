@@ -26,7 +26,7 @@ fn installer_command() -> Option<i32> {
     let result = match flag.as_str() {
         "--register-driver" => state::machine::install_driver(None),
         "--unregister-driver" => match state::machine::bundled_driver(None) {
-            Some(dir) => unlink_server::setup::remove_driver(&dir),
+            Some(dir) => openlink_server::setup::remove_driver(&dir),
             None => Ok("no driver folder next to the program".into()),
         },
         _ => return None,
@@ -73,7 +73,7 @@ pub fn run() {
             // waiting for the paired headset.
             let after = handle.clone();
             state.engine.set_on_ended(move |mode, paired, _error| {
-                if mode == unlink_server::pair_cmd::Mode::Pair && paired {
+                if mode == openlink_server::pair_cmd::Mode::Pair && paired {
                     commands::headsets::restart_listening(&after);
                 }
             });
@@ -128,5 +128,5 @@ pub fn run() {
             commands::launch::cancel_launch,
         ])
         .run(tauri::generate_context!())
-        .expect("failed to start Unlink");
+        .expect("failed to start OpenLink");
 }

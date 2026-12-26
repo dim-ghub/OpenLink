@@ -1,6 +1,6 @@
-# Registers the Unlink driver with SteamVR. Close SteamVR first. Run from this folder.
+# Registers the OpenLink driver with SteamVR. Close SteamVR first. Run from this folder.
 $ErrorActionPreference = "Stop"
-$driver = Join-Path $PSScriptRoot "driver\unlink"
+$driver = Join-Path $PSScriptRoot "driver\openlink"
 if (-not (Test-Path (Join-Path $driver "driver.vrdrivermanifest"))) { throw "driver folder not found next to this script" }
 if (Get-Process vrserver, vrcompositor, vrmonitor -ErrorAction SilentlyContinue) { throw "Close SteamVR first." }
 $paths = Join-Path $env:LOCALAPPDATA "openvr\openvrpaths.vrpath"
@@ -10,4 +10,4 @@ $reg = Join-Path $runtime "bin\win64\vrpathreg.exe"
 if (-not (Test-Path $reg)) { throw "vrpathreg.exe not found in the SteamVR folder" }
 & $reg adddriver $driver
 & $reg show
-"Done. Start 'unlink pair', then SteamVR (see TESTING.md)."
+"Done. Start 'openlink pair', then SteamVR (see TESTING.md)."

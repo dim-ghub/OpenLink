@@ -1,4 +1,4 @@
-/* Design tokens taken from the Unlink frames. All lengths are in design
+/* Design tokens taken from the OpenLink frames. All lengths are in design
    pixels (1728 x 1117 frame); the stage scales them to the window. */
 :root {
   --font: "Inter", system-ui, sans-serif;

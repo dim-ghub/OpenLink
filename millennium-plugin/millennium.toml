@@ -1,9 +1,9 @@
 [plugin]
-id = "unlink"
-name = "Unlink"
+id = "openlink"
+name = "OpenLink"
 version = "0.1.0"
-author = "Unlink contributors"
-description = "Starts the Unlink server (Quest wireless PC VR) with Steam and lets you pair a headset."
+author = "OpenLink contributors"
+description = "Starts the OpenLink server (Quest wireless PC VR) with Steam and lets you pair a headset."
 
 [backend]
 entry = "backend/main.lua"

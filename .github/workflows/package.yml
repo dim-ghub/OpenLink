@@ -33,12 +33,12 @@ jobs:
         # Remap build-machine paths so they are not embedded in the binary.
         run: |
           export RUSTFLAGS="--remap-path-prefix=$PWD=/src --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=${RUSTUP_HOME:-$HOME/.rustup}=/rustup"
-          cargo build --release --locked -p unlink-server
+          cargo build --release --locked -p openlink-server
       - name: Stage
         shell: bash
         run: |
           mkdir dist
-          cp target/release/unlink* dist/ 2>/dev/null || true
+          cp target/release/openlink* dist/ 2>/dev/null || true
           rm -f dist/*.d dist/*.pdb
           cp LICENSE dist/
           ls -l dist
@@ -46,12 +46,12 @@ jobs:
         shell: bash
         # Embedded build paths would reveal account-specific locations.
         run: |
-          if grep -rIlaE '[A-Za-z]:\\Users\\|/home/[a-z]|/Users/[A-Za-z]' dist/unlink* ; then
+          if grep -rIlaE '[A-Za-z]:\\Users\\|/home/[a-z]|/Users/[A-Za-z]' dist/openlink* ; then
             echo "build output contains account-specific paths" >&2; exit 1
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: unlink-${{ matrix.os }}
+          name: openlink-${{ matrix.os }}
           path: dist/
           if-no-files-found: error
           retention-days: 14

@@ -1,12 +1,11 @@
 [workspace]
 resolver = "2"
-members = ["crates/unlink-proto", "crates/unlink-server", "crates/unlink-tls"]
+members = ["crates/openlink-proto", "crates/openlink-server", "crates/openlink-tls"]
 
 [workspace.package]
 edition = "2024"
 rust-version = "1.85"
 license = "MIT"
-repository = "https://github.com/unlink-org/Unlink"
 publish = false
 
 [workspace.lints.rust]

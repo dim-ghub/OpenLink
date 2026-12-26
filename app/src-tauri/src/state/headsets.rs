@@ -1,7 +1,7 @@
 //! The paired headset, from the server's protected credential store.
 
 use serde::Serialize;
-use unlink_server::trust::{open_raw_store, SecretStore, Slot, TrustStore};
+use openlink_server::trust::{open_raw_store, SecretStore, Slot, TrustStore};
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]

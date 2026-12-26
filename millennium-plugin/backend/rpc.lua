@@ -10,7 +10,7 @@ local function ctl(request)
 end
 
 ---@ffi
----The service's state, as `unlink ctl status` prints it.
+---The service's state, as `openlink ctl status` prints it.
 ---@return string
 function GetStatus()
     return ctl("status")

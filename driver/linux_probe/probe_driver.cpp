@@ -1,8 +1,8 @@
 // Linux display probe: a throwaway SteamVR driver that answers one question per run, "how does
 // SteamVR on Linux hand a driver its finished frames?". It adds one headset with a fixed pose and
-// logs, to SteamVR's vrserver log (lines start with "UnlinkProbe"), every display call it gets.
+// logs, to SteamVR's vrserver log (lines start with "OpenLinkProbe"), every display call it gets.
 //
-// The mode comes from resources/settings/default.vrsettings, key driver_unlink_probe/mode:
+// The mode comes from resources/settings/default.vrsettings, key driver_openlink_probe/mode:
 //   virtual  a display redirect device with IVRVirtualDisplay (what the Windows driver uses);
 //            the manifest needs "redirectsDisplay": true for this mode only
 //   direct   the headset exposes IVRDriverDirectModeComponent
@@ -11,7 +11,7 @@
 //   real     the headset claims a real (non-desktop) display and nothing else, so the compositor
 //            tries to drive it itself through Vulkan (the path a capture layer would intercept)
 //
-// In every mode it also sets UNLINK_PROBE_ENV in vrserver's environment, then looks for that
+// In every mode it also sets OPENLINK_PROBE_ENV in vrserver's environment, then looks for that
 // variable in each running vrcompositor's environment: if it is there, a driver can switch on a
 // Vulkan layer in the compositor without replacing SteamVR's files.
 //
@@ -49,7 +49,7 @@ void logf(const char* fmt, ...) {
     va_start(ap, fmt);
     std::vsnprintf(buf, sizeof(buf), fmt, ap);
     va_end(ap);
-    std::string line = std::string("UnlinkProbe ") + buf;
+    std::string line = std::string("OpenLinkProbe ") + buf;
     vr::VRDriverLog()->Log(line.c_str());
     std::fprintf(stderr, "%s\n", line.c_str());
 }
@@ -150,7 +150,7 @@ private:
 // Direct mode. In "direct" mode it returns no textures (only to see whether it is called). In
 // "dmabuf" mode it allocates DMA-BUF images, registers them with SteamVR's resource manager and,
 // on the 300th Present, reads the left eye back: mean colour to the log, a quarter-size picture
-// to $XDG_RUNTIME_DIR/unlink-probe-left.ppm (what SteamVR drew; nothing else).
+// to $XDG_RUNTIME_DIR/openlink-probe-left.ppm (what SteamVR drew; nothing else).
 class DirectMode final : public vr::IVRDriverDirectModeComponent {
 public:
     // The resource manager's IPC connection is not up while the driver is in Init (error 300,
@@ -289,7 +289,7 @@ private:
              (unsigned long long)(sum[0] / count), (unsigned long long)(sum[1] / count), (unsigned long long)(sum[2] / count));
         const char* dir = std::getenv("XDG_RUNTIME_DIR");
         if (!dir) return;
-        const std::string path = std::string(dir) + "/unlink-probe-left.ppm";
+        const std::string path = std::string(dir) + "/openlink-probe-left.ppm";
         FILE* f = std::fopen(path.c_str(), "wb");
         if (!f) return;
         const uint32_t w = img->width / 4, h = img->height / 4;
@@ -328,9 +328,9 @@ public:
         index_ = index;
         auto* p = vr::VRProperties();
         auto c = p->TrackedDeviceToPropertyContainer(index);
-        p->SetStringProperty(c, vr::Prop_ModelNumber_String, "Unlink Linux Probe");
-        p->SetStringProperty(c, vr::Prop_ManufacturerName_String, "Unlink");
-        p->SetStringProperty(c, vr::Prop_TrackingSystemName_String, "unlink_probe");
+        p->SetStringProperty(c, vr::Prop_ModelNumber_String, "OpenLink Linux Probe");
+        p->SetStringProperty(c, vr::Prop_ManufacturerName_String, "OpenLink");
+        p->SetStringProperty(c, vr::Prop_TrackingSystemName_String, "openlink_probe");
         p->SetFloatProperty(c, vr::Prop_DisplayFrequency_Float, kFps);
         p->SetFloatProperty(c, vr::Prop_UserIpdMeters_Float, 0.064f);
         p->SetFloatProperty(c, vr::Prop_SecondsFromVsyncToPhotons_Float, 0.02f);
@@ -365,7 +365,7 @@ class Redirect final : public vr::ITrackedDeviceServerDriver {
 public:
     vr::EVRInitError Activate(uint32_t index) override {
         auto c = vr::VRProperties()->TrackedDeviceToPropertyContainer(index);
-        vr::VRProperties()->SetStringProperty(c, vr::Prop_ModelNumber_String, "Unlink probe redirect");
+        vr::VRProperties()->SetStringProperty(c, vr::Prop_ModelNumber_String, "OpenLink probe redirect");
         logf("redirect activated as device %u", index);
         return vr::VRInitError_None;
     }
@@ -402,7 +402,7 @@ void check_compositor_environment() {
         ++found;
         std::ifstream env(base + "/environ", std::ios::binary);
         const std::string all((std::istreambuf_iterator<char>(env)), std::istreambuf_iterator<char>());
-        const bool marker = all.find(std::string("UNLINK_PROBE_ENV=1")) != std::string::npos;
+        const bool marker = all.find(std::string("OPENLINK_PROBE_ENV=1")) != std::string::npos;
         std::string vk;
         for (const char* var : {"VK_INSTANCE_LAYERS=", "VK_LAYER_PATH=", "VK_ADD_LAYER_PATH=",
                                 "VK_LOADER_LAYERS_ENABLE=", "VK_LOADER_LAYERS_DISABLE=", "LD_PRELOAD="}) {
@@ -423,18 +423,18 @@ public:
         VR_INIT_SERVER_DRIVER_CONTEXT(context);
         char mode[32]{};
         vr::EVRSettingsError err = vr::VRSettingsError_None;
-        vr::VRSettings()->GetString("driver_unlink_probe", "mode", mode, sizeof(mode), &err);
+        vr::VRSettings()->GetString("driver_openlink_probe", "mode", mode, sizeof(mode), &err);
         if (err == vr::VRSettingsError_None && mode[0]) g_mode = mode;
-        setenv("UNLINK_PROBE_ENV", "1", 1);
-        logf("init in vrserver pid %d, mode %s; set UNLINK_PROBE_ENV in this process", int(getpid()),
+        setenv("OPENLINK_PROBE_ENV", "1", 1);
+        logf("init in vrserver pid %d, mode %s; set OPENLINK_PROBE_ENV in this process", int(getpid()),
              g_mode.c_str());
         if (g_mode == "dmabuf" && !g_direct.init_dmabuf()) logf("dmabuf: setup failed; the compositor will not start");
         if (g_mode == "virtual") {
-            if (!vr::VRServerDriverHost()->TrackedDeviceAdded("unlink-probe-redirect",
+            if (!vr::VRServerDriverHost()->TrackedDeviceAdded("openlink-probe-redirect",
                                                               vr::TrackedDeviceClass_DisplayRedirect, &redirect_))
                 logf("could not add the display redirect");
         }
-        if (!vr::VRServerDriverHost()->TrackedDeviceAdded("unlink-probe-hmd", vr::TrackedDeviceClass_HMD, &headset_))
+        if (!vr::VRServerDriverHost()->TrackedDeviceAdded("openlink-probe-hmd", vr::TrackedDeviceClass_HMD, &headset_))
             logf("could not add the headset");
         started_ns_ = now_ns();
         return vr::VRInitError_None;

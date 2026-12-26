@@ -1,5 +1,5 @@
-// Interop client for crates/unlink-server/tests/cpp_interop.rs: the real C++ LinkClient talks
-// to the real Rust listener. UNLINK_LINK_DIR (set by the Rust test) points at the token file.
+// Interop client for crates/openlink-server/tests/cpp_interop.rs: the real C++ LinkClient talks
+// to the real Rust listener. OPENLINK_LINK_DIR (set by the Rust test) points at the token file.
 #include <chrono>
 #include <cstdio>
 #include <thread>

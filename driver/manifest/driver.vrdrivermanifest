@@ -1,6 +1,6 @@
 {
   "alwaysActivate": false,
-  "name": "unlink",
+  "name": "openlink",
   "resourceOnly": false,
   "redirectsDisplay": true,
   "directory": ""

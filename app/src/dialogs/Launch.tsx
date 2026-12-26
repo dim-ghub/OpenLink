@@ -22,9 +22,9 @@ export function Launch({ snapshot, gameId, onClose }: { snapshot: Snapshot; game
 
   let heading = `Start ${title(gameId)}`;
   let text = connected
-    ? "Unlink asks Steam to start the game. SteamVR opens with it and your Quest shows it."
+    ? "OpenLink asks Steam to start the game. SteamVR opens with it and your Quest shows it."
     : "Your headset isn’t connected yet. You can start the game now; open Air Link on the Quest and it will join.";
-  let note = connected ? "SteamVR starts together with the game." : "Unlink is waiting for your Quest.";
+  let note = connected ? "SteamVR starts together with the game." : "OpenLink is waiting for your Quest.";
   let primary = { label: "Start in Steam", onClick: act(() => api.launch.start(gameId), "Steam couldn’t be reached.") as () => void };
   let secondary = { label: "Back", onClick: onClose as () => void };
 
@@ -35,8 +35,8 @@ export function Launch({ snapshot, gameId, onClose }: { snapshot: Snapshot; game
     primary = { label: "Open Headsets", onClick: () => navigate("/headsets", { replace: true }) };
   } else if (launch.stage === "running" && launch.gameId !== gameId) {
     heading = "Another game was started";
-    text = `${title(launch.gameId)} was started from Unlink. Close it in SteamVR before starting ${title(gameId)}.`;
-    note = "Unlink can’t close games; it only starts them.";
+    text = `${title(launch.gameId)} was started from OpenLink. Close it in SteamVR before starting ${title(gameId)}.`;
+    note = "OpenLink can’t close games; it only starts them.";
     primary = { label: "Start anyway", onClick: act(() => api.launch.start(gameId), "Steam couldn’t be reached.") as () => void };
   } else if (launch.stage === "running") {
     heading = `${title(gameId)} was started`;

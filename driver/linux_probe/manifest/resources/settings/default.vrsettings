@@ -1,5 +1,5 @@
 {
-  "driver_unlink_probe": {
+  "driver_openlink_probe": {
     "mode": "dmabuf"
   }
 }

@@ -24,7 +24,7 @@ call "$vcvars" >nul || exit /b 1
 "$cmake" --build "$root\$Out" --target test -- || exit /b 1
 "@
 if ($Install) { $script += "`r`n`"$cmake`" --install `"$root\$Out`" --prefix `"$Install`" || exit /b 1" }
-$bat = Join-Path ([IO.Path]::GetTempPath()) "unlink-build-driver.bat"
+$bat = Join-Path ([IO.Path]::GetTempPath()) "openlink-build-driver.bat"
 Set-Content -Path $bat -Value $script -Encoding ASCII
 try { & $env:ComSpec /c $bat; if ($LASTEXITCODE -ne 0) { throw "driver build failed ($LASTEXITCODE)" } }
 finally { Remove-Item $bat -ErrorAction SilentlyContinue }

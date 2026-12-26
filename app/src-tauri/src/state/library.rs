@@ -242,7 +242,7 @@ mod tests {
     use super::*;
 
     fn temp(name: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("unlink-lib-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("openlink-lib-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
@@ -303,7 +303,7 @@ mod tests {
 
     #[test]
     fn a_missing_steam_is_explained() {
-        let (games, note) = scan(&[std::env::temp_dir().join("unlink-no-such-steam")]);
+        let (games, note) = scan(&[std::env::temp_dir().join("openlink-no-such-steam")]);
         assert!(games.is_empty());
         assert!(note.unwrap().contains("Steam was not found"));
     }

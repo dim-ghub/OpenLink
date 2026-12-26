@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use unlink_server::{doctor::USBIP_URL, setup};
+use openlink_server::{doctor::USBIP_URL, setup};
 
 #[derive(Clone, Copy, Serialize, PartialEq, Eq, Debug)]
 #[serde(rename_all = "lowercase")]
@@ -44,7 +44,7 @@ fn platform() -> &'static str {
 pub fn bundled_driver(resource_dir: Option<&Path>) -> Option<PathBuf> {
     let exe = std::env::current_exe().ok();
     if let Some(r) = resource_dir {
-        for d in [r.join("driver").join("unlink"), r.join("unlink")] {
+        for d in [r.join("driver").join("openlink"), r.join("openlink")] {
             if setup::find_driver_dir(Some(&d), None).is_ok_and(|f| f.is_some()) {
                 return Some(d);
             }
@@ -77,7 +77,7 @@ pub fn inspect(resource_dir: Option<&Path>) -> SetupView {
         driver_supported: supported,
         steamvr_found: !facts.steamvr.is_empty(),
         driver_bundled: bundled,
-        driver_registered: !facts.unlink_drivers.is_empty(),
+        driver_registered: !facts.openlink_drivers.is_empty(),
         firewall: setup::firewall_rule_exists(),
         audio,
         problem,
