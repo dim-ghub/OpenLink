@@ -30,7 +30,7 @@ scan "Unix home path" '(^|[^A-Za-z0-9_])/(home|Users)/[A-Za-z0-9._-]+/'
 scan "private IPv4 address" '(^|[^0-9.])(192\.168|10\.[0-9]{1,3}|172\.(1[6-9]|2[0-9]|3[01]))\.[0-9]{1,3}\.[0-9]{1,3}([^0-9]|$)'
 # Any email address that is not a documented-safe form.
 hits=$(grep -InoE -- '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' "${files[@]}" 2>/dev/null \
-  | grep -vE '@users\.noreply\.github\.com|noreply@anthropic\.com|noreply@github\.com|@example\.(com|org)$' | head -5)
+  | grep -vE '@users\.noreply\.github\.com|noreply@github\.com|@example\.(com|org)$' | head -5)
 [ -n "$hits" ] && report "email address" "$(printf '%s' "$hits" | cut -d: -f1,2 | tr '\n' ' ')"
 
 # Files that should never be tracked at all.
