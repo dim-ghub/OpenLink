@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/openlink-mark-dark.svg">
+    <img src="assets/logo/openlink-mark-light.svg" alt="OpenLink logo" width="128">
+  </picture>
+</p>
+
 # OpenLink
 
 **Wireless PC VR for Meta Quest, without Meta's PC software.**
