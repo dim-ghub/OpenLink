@@ -9,20 +9,54 @@ add_executable(codec_test tests/codec_test.cpp)
 target_include_directories(codec_test PRIVATE src)
 
 add_executable(pose_math_test tests/pose_math_test.cpp)
-target_include_directories(pose_math_test PRIVATE src include)
+target_include_directories(pose_math_test PRIVATE src)
+target_include_directories(pose_math_test SYSTEM PRIVATE include)
 
 add_executable(rate_control_test tests/rate_control_test.cpp)
 target_include_directories(rate_control_test PRIVATE src)
 
+# Winsock on Windows; a thread library everywhere (std::thread in the link client).
+find_package(Threads REQUIRED)
+if(WIN32)
+  set(UNLINK_SOCKET_LIBS ws2_32)
+else()
+  set(UNLINK_SOCKET_LIBS Threads::Threads)
+endif()
+
 add_executable(target_test tests/target_test.cpp src/link/link_client.cpp)
 target_include_directories(target_test PRIVATE src)
-target_link_libraries(target_test PRIVATE ws2_32)
+target_link_libraries(target_test PRIVATE ${UNLINK_SOCKET_LIBS})
 
 enable_testing()
 add_test(NAME codec_test COMMAND codec_test)
 add_test(NAME pose_math_test COMMAND pose_math_test)
 add_test(NAME target_test COMMAND target_test)
 add_test(NAME rate_control_test COMMAND rate_control_test)
+
+# Run by crates/unlink-server/tests/cpp_interop.rs against the real Rust listener (not a ctest:
+# it needs that server side).
+add_executable(interop_client tests/interop_client.cpp src/link/link_client.cpp)
+target_include_directories(interop_client PRIVATE src)
+target_link_libraries(interop_client PRIVATE ${UNLINK_SOCKET_LIBS})
+
+if(NOT WIN32)
+  # Linux display probe (driver/linux_probe): a throwaway SteamVR driver for finding out how SteamVR
+  # on Linux hands a driver its frames. `cmake --install` lays it out as <prefix>/unlink_probe.
+  find_package(Vulkan REQUIRED)
+  add_library(driver_unlink_probe SHARED linux_probe/probe_driver.cpp src/linux/dmabuf_images.cpp)
+  target_include_directories(driver_unlink_probe PRIVATE src)
+  target_include_directories(driver_unlink_probe SYSTEM PRIVATE include)
+  target_link_libraries(driver_unlink_probe PRIVATE Vulkan::Vulkan)
+  set_target_properties(driver_unlink_probe PROPERTIES PREFIX "" CXX_VISIBILITY_PRESET hidden)
+  # Needs a GPU, so not a ctest: allocates and reads back a DMA-BUF image like the driver does.
+  add_executable(dmabuf_images_probe tests/dmabuf_images_probe.cpp src/linux/dmabuf_images.cpp)
+  target_include_directories(dmabuf_images_probe PRIVATE src)
+  target_link_libraries(dmabuf_images_probe PRIVATE Vulkan::Vulkan)
+  install(TARGETS driver_unlink_probe LIBRARY DESTINATION unlink_probe/bin/linux64)
+  install(DIRECTORY linux_probe/manifest/ DESTINATION unlink_probe)
+endif()
+
+if(WIN32)
 
 # The performance panel, drawn by a small overlay application the driver starts. The import
 # library for SteamVR's openvr_api.dll is generated from a list of its exports, so no binary is
@@ -65,13 +99,8 @@ set_target_properties(driver_unlink PROPERTIES PREFIX "")
 install(TARGETS driver_unlink unlink_overlay RUNTIME DESTINATION unlink/bin/win64)
 install(DIRECTORY manifest/ DESTINATION unlink)
 
-# Run by crates/unlink-server/tests/cpp_interop.rs against the real Rust listener (not a ctest:
-# it needs that server side).
-add_executable(interop_client tests/interop_client.cpp src/link/link_client.cpp)
-target_include_directories(interop_client PRIVATE src)
-target_link_libraries(interop_client PRIVATE ws2_32)
-
 # Needs a GPU with a hardware HEVC encoder, so it is not a ctest. Writes an Annex B file.
 add_executable(encoder_probe tests/encoder_probe.cpp src/video/frame_encoder.cpp src/video/mf_encoder.cpp)
 target_include_directories(encoder_probe PRIVATE src)
 target_link_libraries(encoder_probe PRIVATE d3d11 dxgi mfplat mf mfuuid strmiids ole32 oleaut32)
+endif()  # WIN32

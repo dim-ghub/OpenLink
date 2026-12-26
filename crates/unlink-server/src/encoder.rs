@@ -8,8 +8,9 @@
 //! available the moment the encoder emits it.
 //!
 //! Status: the pure parts (pattern, size parsing, command line) are unit-tested. The encoder
-//! itself is exercised by an ignored test that needs `ffmpeg`; whether the headset accepts live
-//! frames from it is unverified. No frame rate, bit rate or latency has been measured.
+//! itself is exercised by an ignored test that needs `ffmpeg` (run with `libx265`, `hevc_nvenc`
+//! and, on Linux with an AMD GPU, `hevc_vaapi`); live frames have been shown on a headset
+//! (Quest 3 on Linux, and earlier on Windows). No frame rate, bit rate or latency has been measured.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -68,6 +69,11 @@ impl EncoderConfig {
         ]
         .map(String::from)
         .into();
+        let vaapi = self.codec.ends_with("vaapi");
+        if vaapi {
+            // VA-API encoders take GPU surfaces: name the render node, upload in the filter.
+            a.splice(2..2, ["-vaapi_device".to_string(), vaapi_device()]);
+        }
         a.push(format!("{WIDTH}x{HEIGHT}"));
         a.extend(["-framerate".into(), self.fps.to_string()]);
         a.extend(
@@ -79,15 +85,32 @@ impl EncoderConfig {
                 "-i",
                 "pipe:0",
                 "-vf",
-                "setsar=1",
-                "-colorspace",
-                "bt470bg",
-                "-pix_fmt",
-                "yuv420p",
-                "-c:v",
             ]
             .map(String::from),
         );
+        if vaapi {
+            a.extend(
+                [
+                    "setsar=1,format=nv12,hwupload",
+                    "-colorspace",
+                    "bt470bg",
+                    "-c:v",
+                ]
+                .map(String::from),
+            );
+        } else {
+            a.extend(
+                [
+                    "setsar=1",
+                    "-colorspace",
+                    "bt470bg",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:v",
+                ]
+                .map(String::from),
+            );
+        }
         a.push(self.codec.clone());
         a.extend(
             ["-g", "1", "-bf", "0"].map(String::from), // every picture decodable on its own
@@ -107,10 +130,14 @@ impl EncoderConfig {
                 .map(String::from),
             );
         }
+        // Rate-control option names differ: VA-API uses `-rc_mode`, NVENC and AMF use `-rc`.
+        if vaapi {
+            a.extend(["-rc_mode", "CBR"].map(String::from));
+        } else {
+            a.extend(["-rc", "cbr"].map(String::from));
+        }
         a.extend(
             [
-                "-rc",
-                "cbr",
                 "-b:v",
                 &rate,
                 "-maxrate",
@@ -303,6 +330,11 @@ impl Drop for LiveVideo {
     }
 }
 
+/// The DRM render node VA-API encoders use: `UNLINK_VAAPI_DEVICE`, else the first one.
+fn vaapi_device() -> String {
+    std::env::var("UNLINK_VAAPI_DEVICE").unwrap_or_else(|_| "/dev/dri/renderD128".into())
+}
+
 /// Where to look for ffmpeg when `--ffmpeg` is not given.
 pub fn default_ffmpeg() -> PathBuf {
     std::env::var_os("UNLINK_FFMPEG").map_or_else(|| Path::new("ffmpeg").into(), PathBuf::from)
@@ -376,6 +408,28 @@ mod tests {
             !sw.contains(&"-zerolatency".to_string()),
             "nvenc-only options"
         );
+    }
+
+    #[test]
+    fn vaapi_uploads_to_the_gpu_and_uses_its_own_rate_control_names() {
+        let a = EncoderConfig {
+            codec: "hevc_vaapi".into(),
+            ..cfg()
+        }
+        .args();
+        let at = |flag: &str| a.iter().position(|x| x == flag).map(|i| a[i + 1].as_str());
+        assert!(at("-vaapi_device").is_some());
+        assert!(
+            a.iter().position(|x| x == "-vaapi_device") < a.iter().position(|x| x == "-i"),
+            "the device is a global option, before the input"
+        );
+        assert_eq!(at("-vf"), Some("setsar=1,format=nv12,hwupload"));
+        assert_eq!(at("-rc_mode"), Some("CBR"));
+        assert_eq!(at("-rc"), None);
+        assert_eq!(at("-pix_fmt"), None, "surfaces, not a CPU pixel format");
+        assert_eq!(at("-g"), Some("1"));
+        assert_eq!(at("-c:v"), Some("hevc_vaapi"));
+        assert_eq!(cfg().args().iter().filter(|x| *x == "-rc").count(), 1);
     }
 
     #[test]

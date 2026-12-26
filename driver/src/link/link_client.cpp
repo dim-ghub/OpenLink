@@ -1,8 +1,18 @@
 #include "link/link_client.h"
 
+#ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#else
+#include <arpa/inet.h>
+#include <cerrno>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <sys/socket.h>
+#include <sys/time.h>
+#include <unistd.h>
+#endif
 
 #include <chrono>
 #include <cstdio>
@@ -12,6 +22,42 @@
 namespace ulnk::link {
 
 namespace {
+#ifdef _WIN32
+using Socket = SOCKET;
+constexpr Socket kNoSocket = INVALID_SOCKET;
+void close_socket(Socket s) { closesocket(s); }
+uint32_t process_id() { return uint32_t(GetCurrentProcessId()); }
+void sleep_ms(unsigned ms) { Sleep(ms); }
+// A receive that timed out or would block: poll again.
+bool recv_timed_out() {
+    const int err = WSAGetLastError();
+    return err == WSAETIMEDOUT || err == WSAEWOULDBLOCK;
+}
+void set_timeout(Socket s, int option, unsigned ms) {
+    const DWORD v = ms;
+    setsockopt(s, SOL_SOCKET, option, reinterpret_cast<const char*>(&v), sizeof(v));
+}
+#else
+using Socket = int;
+constexpr Socket kNoSocket = -1;
+void close_socket(Socket s) { close(s); }
+uint32_t process_id() { return uint32_t(getpid()); }
+void sleep_ms(unsigned ms) { usleep(useconds_t(ms) * 1000); }
+bool recv_timed_out() { return errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR; }
+void set_timeout(Socket s, int option, unsigned ms) {
+    timeval v{};
+    v.tv_sec = ms / 1000;
+    v.tv_usec = suseconds_t(ms % 1000) * 1000;
+    setsockopt(s, SOL_SOCKET, option, &v, sizeof(v));
+}
+#endif
+
+// An environment variable, empty when unset.
+std::string env(const char* name) {
+    const char* v = std::getenv(name);  // NOLINT(concurrency-mt-unsafe): read-only use
+    return v ? std::string(v) : std::string();
+}
+
 constexpr size_t kMaxOutbox = 64;  // queued messages; frames beyond this are dropped
 
 uint64_t now_ns() {
@@ -27,24 +73,29 @@ int hexval(char c) {
     return -1;
 }
 
+// Same rule as the server (`driver_link_io::default_dir`).
 std::string link_file_path() {
-    char buf[MAX_PATH * 2]{};
-    DWORD n = GetEnvironmentVariableA("UNLINK_LINK_DIR", buf, DWORD(sizeof(buf)));
-    std::string dir;
-    if (n > 0 && n < sizeof(buf)) {
-        dir.assign(buf, n);
-    } else {
-        n = GetEnvironmentVariableA("LOCALAPPDATA", buf, DWORD(sizeof(buf)));
-        if (n == 0 || n >= sizeof(buf)) return {};
-        dir.assign(buf, n);
-        dir += "\\Unlink";
+#ifdef _WIN32
+    const char sep = '\\';
+    const char* base = "LOCALAPPDATA";
+    const char* sub = "Unlink";
+#else
+    const char sep = '/';
+    const char* base = "XDG_RUNTIME_DIR";
+    const char* sub = "unlink";
+#endif
+    std::string dir = env("UNLINK_LINK_DIR");
+    if (dir.empty()) {
+        dir = env(base);
+        if (dir.empty()) return {};
+        dir = dir + sep + sub;
     }
-    return dir + "\\driver-link.token";
+    return dir + sep + "driver-link.token";
 }
 
 bool read_file(const std::string& path, std::string& out) {
-    FILE* f = nullptr;
-    if (fopen_s(&f, path.c_str(), "rb") != 0 || !f) return false;
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return false;
     char buf[256];
     const size_t n = std::fread(buf, 1, sizeof(buf), f);
     std::fclose(f);
@@ -53,9 +104,14 @@ bool read_file(const std::string& path, std::string& out) {
 }
 
 // Sends everything or fails. The socket is blocking with a send timeout.
-bool send_all(SOCKET s, const uint8_t* p, size_t n) {
+bool send_all(Socket s, const uint8_t* p, size_t n) {
     while (n) {
+#ifdef _WIN32
         const int w = send(s, reinterpret_cast<const char*>(p), int(n > 65536 ? 65536 : n), 0);
+#else
+        const ssize_t w = send(s, p, n > 65536 ? 65536 : n, MSG_NOSIGNAL);
+        if (w < 0 && errno == EINTR) continue;
+#endif
         if (w <= 0) return false;
         p += w;
         n -= size_t(w);
@@ -168,8 +224,10 @@ bool LinkClient::send_frame(const FrameMsg& frame) { return enqueue(encode_frame
 bool LinkClient::send_haptic(const HapticMsg& haptic) { return enqueue(encode_haptic(haptic), true); }
 
 void LinkClient::run() {
+#ifdef _WIN32
     WSADATA wsa{};
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return;
+#endif
     unsigned backoff_ms = 250;
     while (!stop_.load()) {
         bool served = false;
@@ -177,25 +235,21 @@ void LinkClient::run() {
         std::string text;
         LinkTarget target;
         if (!path.empty() && read_file(path, text) && parse_target(text.data(), text.size(), target)) {
-            SOCKET s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-            if (s != INVALID_SOCKET) {
+            Socket s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+            if (s != kNoSocket) {
                 sockaddr_in addr{};
                 addr.sin_family = AF_INET;
                 addr.sin_port = htons(target.port);
                 addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-                const DWORD timeout_ms = 2000;
-                setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&timeout_ms),
-                           sizeof(timeout_ms));
-                const DWORD poll_ms = 5;  // reads poll so the loop also drains the outbox
-                setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&poll_ms),
-                           sizeof(poll_ms));
-                const BOOL nodelay = TRUE;
+                set_timeout(s, SO_SNDTIMEO, 2000);
+                set_timeout(s, SO_RCVTIMEO, 5);  // reads poll so the loop also drains the outbox
+                const int nodelay = 1;
                 setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nodelay),
                            sizeof(nodelay));
                 if (connect(s, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0) {
                     served = serve(uintptr_t(s), target);
                 }
-                closesocket(s);
+                close_socket(s);
             }
         }
         connected_ = false;
@@ -207,9 +261,11 @@ void LinkClient::run() {
             outbox_.clear();
         }
         backoff_ms = served ? 250 : (backoff_ms < 4000 ? backoff_ms * 2 : 4000);
-        for (unsigned waited = 0; waited < backoff_ms && !stop_.load(); waited += 50) Sleep(50);
+        for (unsigned waited = 0; waited < backoff_ms && !stop_.load(); waited += 50) sleep_ms(50);
     }
+#ifdef _WIN32
     WSACleanup();
+#endif
 }
 
 }  // namespace ulnk::link
@@ -218,18 +274,17 @@ namespace ulnk::link {
 
 // Runs one connection to completion. Returns true if the server accepted us (Welcome).
 bool LinkClient::serve(uintptr_t sock, const LinkTarget& target) {
-    const SOCKET s = SOCKET(sock);
-    if (!send_all(s, encode_hello(target.token, GetCurrentProcessId()).data(), 8 + 28)) return false;
+    const Socket s = Socket(sock);
+    if (!send_all(s, encode_hello(target.token, process_id()).data(), 8 + 28)) return false;
 
     Decoder decoder;
     bool welcomed = false;
     uint8_t buf[4096];
     while (!stop_.load()) {
-        const int n = recv(s, reinterpret_cast<char*>(buf), int(sizeof(buf)), 0);
+        const auto n = recv(s, reinterpret_cast<char*>(buf), int(sizeof(buf)), 0);
         if (n == 0) break;  // server closed
         if (n < 0) {
-            const int err = WSAGetLastError();
-            if (err != WSAETIMEDOUT && err != WSAEWOULDBLOCK) break;
+            if (!recv_timed_out()) break;
         } else {
             decoder.push(buf, size_t(n));
         }
