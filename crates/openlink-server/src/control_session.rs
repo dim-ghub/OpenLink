@@ -47,7 +47,7 @@ use openlink_proto::launch::{
     EchoBody, build_stream_code_generation, build_stream_ok, read_invite_session,
 };
 use openlink_proto::media::{self, FrameInfo, Image};
-use openlink_proto::pairing::build_pairing;
+use openlink_proto::pairing::{build_bye, build_pairing};
 use openlink_proto::ripc::{self, Capabilities, KIND_CONFIRM, KIND_PC_OFFER, StartupReceiver};
 use openlink_proto::ripc_call;
 use openlink_proto::slice::SliceKey;
@@ -87,6 +87,8 @@ pub enum Failure {
     HeadsetRejected(Stage),
     /// The headset sent `Bye`.
     HeadsetClosed(Stage),
+    /// This PC ended the session (SteamVR exited), and told the headset with `Bye`.
+    EndedHere,
     Unexpected {
         got: MessageType,
         stage: Stage,
@@ -109,6 +111,7 @@ impl Failure {
             Failure::HeadsetClosed(s) => {
                 format!("The headset ended the session while {}.", s.describe())
             }
+            Failure::EndedHere => "SteamVR exited, so the session was ended on the headset.".into(),
             Failure::Unexpected { got, stage } => {
                 format!("Unexpected {got:?} message while {}.", stage.describe())
             }
@@ -885,6 +888,20 @@ impl ControlSession {
                     .push(Notice::FloorUnavailable("could not build the request"));
             }
         }
+    }
+
+    /// End the session from this PC: send `Bye` (once the headset has named its session) so the
+    /// headset leaves the stream cleanly, then finish. Does nothing if already finished.
+    pub fn end_here(&mut self, _now: u64) -> Output {
+        let mut out = Output::default();
+        if !self.is_finished() {
+            if self.stage != Stage::AwaitInvite {
+                let (t, id) = self.session;
+                self.send_plain(MessageType::Bye, build_bye(t, id), &mut out);
+            }
+            self.fail(Failure::EndedHere, &mut out);
+        }
+        out
     }
 
     pub fn peer_closed(&mut self, _now: u64) -> Output {
@@ -1735,6 +1752,33 @@ mod tests {
             s.on_bytes(6 * MS, &quest(1, MessageType::InviteAck, vec![])),
             Output::default()
         );
+    }
+
+    #[test]
+    fn ending_here_sends_bye_with_the_headsets_session_once() {
+        let mut s = ControlSession::new(Timeouts::default(), 0);
+        handshake(&mut s);
+        let out = s.end_here(20 * MS);
+        let sent = frames(&out.to_peer);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].message_type, MessageType::Bye);
+        assert_eq!(
+            openlink_proto::pairing::Bye::parse(&sent[0].body).unwrap(),
+            openlink_proto::pairing::Bye {
+                session_type: 3,
+                session_id: 0xabcd
+            }
+        );
+        assert_eq!(out.notices, vec![Notice::Failed(Failure::EndedHere)]);
+        assert!(s.is_finished());
+        // Finished: a second request sends nothing more.
+        assert_eq!(s.end_here(21 * MS), Output::default());
+
+        // Before the headset has named its session there is nothing to say goodbye to.
+        let mut s = ControlSession::new(Timeouts::default(), 0);
+        let out = s.end_here(MS);
+        assert!(out.to_peer.is_empty());
+        assert_eq!(s.failure(), Some(&Failure::EndedHere));
     }
 
     #[test]

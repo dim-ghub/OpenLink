@@ -46,8 +46,10 @@ pub enum LinkState {
     Starting = 1,
     /// The headset is ready for frames.
     Streaming = 2,
-    /// The headset went away.
+    /// The headset went away (a timeout or a network error).
     Disconnected = 3,
+    /// The headset ended the session itself (its Disconnect button, or it closed the connection).
+    Ended = 4,
 }
 
 /// A pose in the headset's tracking space. `time_ns` is the headset clock.
@@ -644,6 +646,7 @@ pub fn decode_body(ty: u16, body: &[u8]) -> Result<Message, ProtoError> {
                 1 => LinkState::Starting,
                 2 => LinkState::Streaming,
                 3 => LinkState::Disconnected,
+                4 => LinkState::Ended,
                 _ => return Err(invalid("unknown link state")),
             };
             r.reserved16()?;
@@ -810,6 +813,7 @@ mod tests {
             }),
             Message::Tracking(tracking()),
             Message::Status(LinkState::Streaming),
+            Message::Status(LinkState::Ended),
             Message::KeyframeRequest,
             Message::Floor { y_m: -0.621 },
             Message::RateScale { percent: 35 },
@@ -877,6 +881,10 @@ mod tests {
         assert_eq!(
             hex(&Message::Status(LinkState::Streaming).encode().unwrap()),
             "080000002100000002000000"
+        );
+        assert_eq!(
+            hex(&Message::Status(LinkState::Ended).encode().unwrap()),
+            "080000002100000004000000"
         );
         assert_eq!(
             hex(&Message::KeyframeRequest.encode().unwrap()),

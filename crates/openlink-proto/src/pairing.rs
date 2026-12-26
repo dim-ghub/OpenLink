@@ -158,6 +158,13 @@ impl Bye {
     }
 }
 
+/// Builds a `Bye` body: sessionType u16 @0, sessionId u64 @8 (data2/ptr0), as the headset sends it.
+pub fn build_bye(session_type: u16, session_id: u64) -> Vec<u8> {
+    let mut b = Builder::new(2, 0);
+    b.set_u16(0, session_type).set_u64(8, session_id);
+    b.finish()
+}
+
 /// `ProcessRecovered` (data1/ptr0). [V]: sessionId u64 @0. The headset expects this after
 /// `PairingAck` or it disconnects (§5).
 pub fn build_process_recovered(session_id: u64) -> Vec<u8> {
@@ -259,6 +266,17 @@ mod tests {
         .encode()
         .unwrap();
         assert_eq!(framed.len(), 48);
+    }
+
+    #[test]
+    fn built_bye_reads_back() {
+        assert_eq!(
+            Bye::parse(&build_bye(1, 0x0102_0304_0506_0708)).unwrap(),
+            Bye {
+                session_type: 1,
+                session_id: 0x0102_0304_0506_0708
+            }
+        );
     }
 
     #[test]

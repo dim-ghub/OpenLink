@@ -374,6 +374,11 @@ pub fn run_launch(
                     out = Some(a.session.tick(t_ns));
                 }
             }
+            Some(NetEvent::EndSession) => {
+                if let Some(a) = &mut active {
+                    out = Some(a.session.end_here(t_ns));
+                }
+            }
             Some(NetEvent::UserConfirmed | NetEvent::UserRejected) => {}
             Some(NetEvent::Cancel) => outcome = Some(LaunchOutcome::Cancelled),
         }

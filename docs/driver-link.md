@@ -88,7 +88,7 @@ from `Status`.
 | `0x0002` | `Welcome` | version u16, reserved u16, session id u64 (random per server run) |
 | `0x0003` | `Reject` | reason u16 (1 bad token, 2 bad version, 3 busy), reserved u16 |
 | `0x0020` | `Tracking` | see below |
-| `0x0021` | `Status` | state u16 (0 idle, 1 starting, 2 streaming, 3 disconnected), reserved u16 |
+| `0x0021` | `Status` | state u16 (0 idle, 1 starting, 2 streaming, 3 disconnected, 4 ended), reserved u16 |
 | `0x0022` | `KeyframeRequest` | empty |
 | `0x0030` | `Bye` | empty |
 
@@ -116,6 +116,23 @@ x y z in m/s, tracking space). The tail is omitted when neither hand has one.
 The server sends `Tracking` at most every 4 ms and only the latest state (never a backlog), and
 sends `Status` on every change. `KeyframeRequest` asks the driver to emit a keyframe next.
 
+## Ending a session
+
+- **SteamVR exits** (for example Exit VR in the dashboard's power menu): the driver sends `Bye`
+  before it closes the connection. The server then ends the headset session with the headset
+  protocol's own `Bye` (`docs/protocol/04-control-messages.md` §5.6) on the launch connection, so
+  the headset leaves the stream instead of waiting for pictures, and waits for the headset to
+  connect again. A connection that drops without `Bye` (a crashed driver) does not end the session.
+- **The headset ends the session** (its own Disconnect button, or it closes the connection): the
+  server sends `Status` 4 (ended). A timeout or network error is `Status` 3 (disconnected)
+  instead. On `Status` 4, after a session it saw start, the driver asks SteamVR to quit
+  (`VREvent_DriverRequestedQuit`) once `quit_after_headset_left_s` has passed (default 10 s;
+  negative turns it off), unless a new session starts first. A driver that connects after the
+  session ended is told idle, not ended.
+
+Whether the headset handles a `Bye` from the PC cleanly, and which of the two signs its Disconnect
+button gives, are not yet checked on a headset.
+
 ## Rules
 
 - The server never trusts the driver: sizes, flags and floats are validated; a frame larger than
@@ -138,6 +155,9 @@ Welcome    session 0x0102030405060708
 
 Status     streaming
 080000002100000002000000
+
+Status     ended
+080000002100000004000000
 
 KeyframeRequest
 0400000022000000

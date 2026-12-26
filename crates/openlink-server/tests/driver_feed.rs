@@ -359,3 +359,64 @@ fn a_slow_write_alone_does_not_throw_away_a_waiting_keyframe() {
     feed.on_notice(&Notice::WriteStalled { ms: 80 });
     assert!(feed.source()().is_some());
 }
+
+#[test]
+fn a_driver_goodbye_asks_the_session_loop_to_end_the_session() {
+    use openlink_server::listener::NetEvent;
+    use std::sync::mpsc;
+
+    let d = dir("bye");
+    let feed = DriverFeed::start(&d).unwrap();
+    let (tx, rx) = mpsc::channel();
+    feed.set_waker(tx);
+    let mut driver = Driver::connect(&d);
+    driver.recv_until(|m| matches!(m, Message::Welcome { .. }));
+    driver.send(Message::Bye);
+    let end = Instant::now() + Duration::from_secs(5);
+    loop {
+        let left = end.saturating_duration_since(Instant::now());
+        match rx.recv_timeout(left).expect("EndSession expected") {
+            NetEvent::EndSession => break,
+            _ => continue,
+        }
+    }
+    eventually(|| (!feed.connected()).then_some(()));
+}
+
+#[test]
+fn the_driver_hears_how_the_headset_session_ended() {
+    use openlink_server::control_session::Failure;
+
+    let d = dir("ended");
+    let feed = DriverFeed::start(&d).unwrap();
+    let mut driver = Driver::connect(&d);
+    driver.recv_until(|m| *m == Message::Status(LinkState::Idle));
+
+    feed.on_notice(&Notice::Reached(Stage::Established));
+    driver.recv_until(|m| *m == Message::Status(LinkState::Starting));
+    feed.on_notice(&Notice::Failed(Failure::HeadsetClosed(Stage::Established)));
+    driver.recv_until(|m| *m == Message::Status(LinkState::Ended));
+
+    feed.on_notice(&Notice::Reached(Stage::Established));
+    driver.recv_until(|m| *m == Message::Status(LinkState::Starting));
+    feed.on_notice(&Notice::Failed(Failure::Timeout(Stage::Established)));
+    driver.recv_until(|m| *m == Message::Status(LinkState::Disconnected));
+
+    feed.on_notice(&Notice::Reached(Stage::Established));
+    driver.recv_until(|m| *m == Message::Status(LinkState::Starting));
+    feed.on_notice(&Notice::Failed(Failure::EndedHere));
+    driver.recv_until(|m| *m == Message::Status(LinkState::Idle));
+}
+
+#[test]
+fn a_driver_arriving_after_the_headset_left_sees_it_idle() {
+    use openlink_server::control_session::Failure;
+
+    let d = dir("after");
+    let feed = DriverFeed::start(&d).unwrap();
+    feed.on_notice(&Notice::Reached(Stage::Established));
+    feed.on_notice(&Notice::Failed(Failure::PeerClosed(Stage::Established)));
+    let mut driver = Driver::connect(&d);
+    let status = driver.recv_until(|m| matches!(m, Message::Status(_)));
+    assert_eq!(status, Message::Status(LinkState::Idle));
+}

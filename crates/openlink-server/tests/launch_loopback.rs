@@ -160,6 +160,56 @@ fn simulated_headset_completes_the_launch_handshake_and_leaves() {
 }
 
 #[test]
+fn ending_from_the_pc_says_bye_to_the_headset_and_ends_the_launch() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (tx, rx) = mpsc::channel();
+    let tx2 = tx.clone();
+    let server = std::thread::spawn(move || {
+        run_launch(
+            listener,
+            tx2,
+            &rx,
+            5_000,
+            Timeouts::default(),
+            None,
+            &mut |_| {},
+            &mut |_| {},
+        )
+        .unwrap()
+    });
+    let mut q = Quest::connect(addr);
+    q.send(MessageType::Invite, invite());
+    assert_eq!(q.expect().message_type, MessageType::InviteOk);
+    q.send(MessageType::InviteAck, Builder::new(2, 2).finish());
+    assert_eq!(q.expect().message_type, MessageType::CodeGeneration);
+    q.send(MessageType::CodeGenerationAck, Builder::new(2, 0).finish());
+    assert_eq!(q.expect().message_type, MessageType::Pairing);
+    q.send(MessageType::Other(0), Builder::new(2, 0).finish());
+    assert_eq!(q.expect().message_type, MessageType::Echo);
+
+    // SteamVR exits: the driver feed asks the loop to end the session.
+    tx.send(NetEvent::EndSession).unwrap();
+    let bye = loop {
+        let m = q.expect();
+        if m.message_type == MessageType::Bye {
+            break m;
+        }
+    };
+    assert_eq!(
+        openlink_proto::pairing::Bye::parse(&bye.body).unwrap(),
+        openlink_proto::pairing::Bye {
+            session_type: 3,
+            session_id: 0x77
+        }
+    );
+    assert!(matches!(
+        server.join().unwrap(),
+        LaunchOutcome::Ended(Failure::EndedHere)
+    ));
+}
+
+#[test]
 fn junk_connections_are_dropped_and_cancel_ends_the_listener() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();

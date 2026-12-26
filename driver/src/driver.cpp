@@ -16,6 +16,7 @@
 #include <thread>
 
 #include "device/pose_math.h"
+#include "link/exit_watch.h"
 #include "link/link_client.h"
 #include "openvr_driver.h"
 #include "linux/direct_display.h"
@@ -354,6 +355,14 @@ public:
         fps_ = fps;
         g_fps = fps;
         mbps_ = mbps;
+        {
+            // When the headset ends its session (its Disconnect button), close SteamVR after this
+            // many seconds, as Steam Link does; negative keeps SteamVR running.
+            vr::EVRSettingsError err = vr::VRSettingsError_None;
+            float delay = vr::VRSettings()->GetFloat("driver_openlink", "quit_after_headset_left_s", &err);
+            if (err != vr::VRSettingsError_None || !std::isfinite(delay)) delay = 10.f;
+            exit_watch_ = openlink::link::ExitWatch(delay);
+        }
 
         {
             // Picture size per eye, rounded to the encoder's 16-pixel blocks. The headset's panel is
@@ -446,6 +455,12 @@ public:
             else if (right_.matches_haptic(h.componentHandle)) msg.device = 1;
             else continue;
             link_.send_haptic(msg);
+        }
+        if (exit_watch_.observe(link_.state(), steady_ns())) {
+            log("OpenLink: the headset ended the session; closing SteamVR.");
+            vr::VREvent_Data_t data{};
+            vr::VRServerDriverHost()->VendorSpecificEvent(vr::k_unTrackedDeviceIndex_Hmd,
+                                                          vr::VREvent_DriverRequestedQuit, data, 0);
         }
         report();
     }
@@ -625,6 +640,7 @@ private:
     std::atomic<bool> running_{false};
     std::mutex head_mutex_;
     uint32_t fps_ = 72, mbps_ = 100;
+    openlink::link::ExitWatch exit_watch_{-1.0};
     std::atomic<float> pose_age_ms_{0.f};
     dev::HeadHistory history_;
     std::atomic<float> render_pose_age_ms_{10.f};
