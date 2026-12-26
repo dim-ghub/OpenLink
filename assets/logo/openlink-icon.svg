@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" role="img" aria-label="OpenLink">
+  <title>OpenLink</title>
+  <rect width="120" height="120" rx="27" fill="#16181C"/>
+  <defs>
+    <mask id="under-b" maskUnits="userSpaceOnUse" x="-20" y="-20" width="160" height="160">
+      <rect x="-20" y="-20" width="160" height="160" fill="#fff"/>
+      <path d="M104.58 71.18 A20 20 0 0 1 88 80 L70 80 A20 20 0 0 1 70 40 L88 40 A20 20 0 0 1 104.58 48.82" fill="none" stroke="#000" stroke-width="13" stroke-linecap="round"/>
+      <rect x="-20" y="-20" width="160" height="80" fill="#fff"/>
+    </mask>
+    <mask id="under-a" maskUnits="userSpaceOnUse" x="-20" y="-20" width="160" height="160">
+      <rect x="-20" y="-20" width="160" height="160" fill="#fff"/>
+      <rect x="6" y="40" width="58" height="40" rx="20" fill="none" stroke="#000" stroke-width="13"/>
+      <rect x="-20" y="60" width="160" height="80" fill="#fff"/>
+    </mask>
+  </defs>
+  <g transform="translate(60 60) scale(0.82) translate(-57 -60) rotate(-35 57 60)">
+    <rect x="6" y="40" width="58" height="40" rx="20" fill="none" stroke="#F2F3F5" stroke-width="8" mask="url(#under-b)"/>
+    <path d="M104.58 71.18 A20 20 0 0 1 88 80 L70 80 A20 20 0 0 1 70 40 L88 40 A20 20 0 0 1 104.58 48.82" fill="none" stroke="#7D838D" stroke-width="8" stroke-linecap="round" mask="url(#under-a)"/>
+  </g>
+</svg>
