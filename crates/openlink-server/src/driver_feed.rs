@@ -27,7 +27,7 @@ use openlink_proto::driver_link::{LinkState, Message, Pose, StreamConfig};
 use openlink_proto::media::Image;
 use openlink_proto::tracking;
 
-use crate::control_session::{HapticEvent, Notice, Picture, PictureTiming, Stage};
+use crate::control_session::{Failure, HapticEvent, Notice, Picture, PictureTiming, Stage};
 use crate::driver_link_io::{DriverLink, LinkEvent};
 use crate::latency::Tracker;
 use crate::listener::NetEvent;
@@ -173,7 +173,12 @@ impl DriverFeed {
                         LinkEvent::Connected => {
                             need_key.store(true, Ordering::Relaxed);
                             lock(&queue).clear();
-                            let s = *lock(&state);
+                            // A session that ended before this driver arrived is no reason for it
+                            // to act: it sees the headset as idle.
+                            let s = match *lock(&state) {
+                                LinkState::Ended => LinkState::Idle,
+                                s => s,
+                            };
                             link.send(Message::Status(s));
                             // The driver's encoder outlives its connection and would carry on
                             // with predicted pictures, which are useless here.
@@ -250,6 +255,11 @@ impl DriverFeed {
                                 frequency_hz: h.frequency_hz,
                                 amplitude: h.amplitude,
                             });
+                        }
+                        LinkEvent::Bye => {
+                            if let Some(tx) = lock(&waker).as_ref() {
+                                let _ = tx.send(NetEvent::EndSession);
+                            }
                         }
                         LinkEvent::Disconnected => {
                             lock(&queue).clear();
@@ -407,6 +417,12 @@ impl DriverFeed {
                 self.need_key.store(true, Ordering::Relaxed);
                 self.link.send(Message::KeyframeRequest);
             }
+            // The headset closing the stream itself (its Disconnect button) is told apart from a
+            // drop, so the driver can leave SteamVR only when the user meant to stop.
+            Notice::Failed(Failure::HeadsetClosed(_) | Failure::PeerClosed(_)) => {
+                self.set_state(LinkState::Ended)
+            }
+            Notice::Failed(Failure::EndedHere) => self.set_state(LinkState::Idle),
             Notice::Failed(_) => self.set_state(LinkState::Disconnected),
             _ => {}
         }

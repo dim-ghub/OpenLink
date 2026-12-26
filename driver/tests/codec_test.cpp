@@ -124,6 +124,13 @@ int main() {
 
     d.push(unhex("080000002100000002000000").data(), 12);
     CHECK(d.next(m) && m.kind == Kind::Status && m.status == LinkState::Streaming);
+    d.push(unhex("080000002100000004000000").data(), 12);
+    CHECK(d.next(m) && m.kind == Kind::Status && m.status == LinkState::Ended);
+    {
+        Decoder bad;  // an unknown state is a protocol error
+        bad.push(unhex("080000002100000005000000").data(), 12);
+        CHECK(!bad.next(m) && bad.failed());
+    }
 
     d.push(unhex("0400000022000000").data(), 8);
     CHECK(d.next(m) && m.kind == Kind::KeyframeRequest);

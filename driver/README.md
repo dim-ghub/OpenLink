@@ -77,6 +77,7 @@ The server's `--refresh-hz`, `--video-mbps` and `--eye-size` options override `f
 | `velocity_smoothing` | 0.4 | 0.05 to 1: how quickly the velocity estimate follows new samples (lower is smoother). |
 | `pose_age_compensation` | 1.0 | 0 to 1: how much of a sample's age SteamVR extrapolates over. |
 | `controller_pitch_left_degrees`, `controller_pitch_right_degrees` | 45 | Rotation from the headset's controller grip frame to OpenVR's. |
+| `quit_after_headset_left_s` | 10 | Close SteamVR this many seconds after the headset ends its session (its Disconnect button). Negative keeps SteamVR running. |
 
 The driver logs `OpenLink input <hand> pressed=0x...` to SteamVR's `vrserver` log whenever a
 hand's pressed buttons change.

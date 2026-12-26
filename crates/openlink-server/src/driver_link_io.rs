@@ -28,6 +28,8 @@ pub enum LinkEvent {
     Config(StreamConfig),
     Frame(Frame),
     Haptic(Haptic),
+    /// The driver said goodbye: SteamVR is shutting down. `Disconnected` follows.
+    Bye,
     Disconnected,
 }
 
@@ -320,7 +322,11 @@ fn serve(
             Ok(Some(Message::Haptic(h))) => {
                 let _ = events.send(LinkEvent::Haptic(h));
             }
-            Ok(Some(Message::Bye)) | Ok(None) | Err(()) => break,
+            Ok(Some(Message::Bye)) => {
+                let _ = events.send(LinkEvent::Bye);
+                break;
+            }
+            Ok(None) | Err(()) => break,
             // Server-to-driver messages from the driver are a protocol violation.
             Ok(Some(_)) => break,
         }

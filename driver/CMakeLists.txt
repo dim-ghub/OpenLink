@@ -15,6 +15,9 @@ target_include_directories(pose_math_test SYSTEM PRIVATE include)
 add_executable(rate_control_test tests/rate_control_test.cpp)
 target_include_directories(rate_control_test PRIVATE src)
 
+add_executable(exit_watch_test tests/exit_watch_test.cpp)
+target_include_directories(exit_watch_test PRIVATE src)
+
 find_package(Threads REQUIRED)
 set(OPENLINK_SOCKET_LIBS Threads::Threads)
 
@@ -27,6 +30,7 @@ add_test(NAME codec_test COMMAND codec_test)
 add_test(NAME pose_math_test COMMAND pose_math_test)
 add_test(NAME target_test COMMAND target_test)
 add_test(NAME rate_control_test COMMAND rate_control_test)
+add_test(NAME exit_watch_test COMMAND exit_watch_test)
 
 # Run by crates/openlink-server/tests/cpp_interop.rs against the real Rust listener (not a ctest:
 # it needs that server side).

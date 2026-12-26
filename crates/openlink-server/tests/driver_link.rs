@@ -145,6 +145,7 @@ fn a_driver_with_the_token_streams_frames_in_and_tracking_out() {
     assert_eq!(d.recv(), Some(Message::Status(LinkState::Streaming)));
 
     d.send(Message::Bye);
+    assert_eq!(event(&link), LinkEvent::Bye);
     assert_eq!(event(&link), LinkEvent::Disconnected);
     assert!(!link.connected());
     assert!(!link.send(tracking(2)), "nobody to send to");
@@ -187,6 +188,7 @@ fn a_second_driver_is_told_the_link_is_busy() {
     let mut second = Driver::connect(port);
     assert_eq!(second.recv(), Some(Message::Reject(RejectReason::Busy)));
     first.send(Message::Bye);
+    assert_eq!(event(&link), LinkEvent::Bye);
     assert_eq!(event(&link), LinkEvent::Disconnected);
     // After the first leaves, a new driver is accepted.
     let mut third = Driver::connect(port);

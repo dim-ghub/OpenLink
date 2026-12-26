@@ -105,6 +105,11 @@ openlink run --driver-link
 Then start SteamVR or a VR game from Steam. `openlink run` waits for the headset, reconnects if the link
 drops, and stops with Ctrl-C.
 
+**Disconnecting.** Choose Exit VR in the SteamVR dashboard's power menu: SteamVR closes and the
+headset leaves the stream. Disconnecting from the headset's own menu closes SteamVR after 10 seconds
+(the driver setting `quit_after_headset_left_s`; negative keeps SteamVR running). Either way
+`openlink run` keeps waiting for the next connection. Neither has been tried on a headset yet.
+
 Other useful commands:
 
 | Command | What it does |

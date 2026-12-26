@@ -32,7 +32,7 @@ enum class Type : uint16_t {
     Bye = 0x0030,
 };
 
-enum class LinkState : uint16_t { Idle = 0, Starting = 1, Streaming = 2, Disconnected = 3 };
+enum class LinkState : uint16_t { Idle = 0, Starting = 1, Streaming = 2, Disconnected = 3, Ended = 4 };
 enum class RejectReason : uint16_t { BadToken = 1, BadVersion = 2, Busy = 3 };
 
 struct Pose {
@@ -340,7 +340,7 @@ private:
         case Type::Status: {
             if (n != 4 || rd16(b + 2) != 0) return false;
             const uint16_t s = rd16(b);
-            if (s > 3) return false;
+            if (s > 4) return false;
             out.kind = Kind::Status;
             out.status = LinkState(s);
             return true;
