@@ -57,6 +57,9 @@ public:
     // Copies the image into `rgba` (width * height * 4 bytes, rows tightly packed), taking it from
     // and returning it to the foreign queue family (the compositor). Blocks until done. Diagnostic.
     bool read_back(const DmabufImage& image, std::vector<uint8_t>& rgba);
+    // The reverse, for tests: fills the image from `rgba` (same layout) and hands it to the foreign
+    // queue family as if the compositor had rendered it.
+    bool upload(const DmabufImage& image, const std::vector<uint8_t>& rgba);
 
     VkDevice device() const { return device_; }
 
@@ -64,6 +67,7 @@ private:
     void log(const std::string& s) const {
         if (log_) log_(s);
     }
+    bool transfer(const DmabufImage& image, std::vector<uint8_t>& rgba, bool up);
     uint32_t memory_type(uint32_t bits, VkMemoryPropertyFlags want) const;
 
     Log log_;
