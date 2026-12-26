@@ -1,10 +1,5 @@
 #include "link/link_client.h"
 
-#ifdef _WIN32
-#include <winsock2.h>
-#include <ws2tcpip.h>
-#include <windows.h>
-#else
 #include <arpa/inet.h>
 #include <cerrno>
 #include <netinet/in.h>
@@ -12,7 +7,6 @@
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
-#endif
 
 #include <chrono>
 #include <cstdio>
@@ -22,22 +16,6 @@
 namespace ulnk::link {
 
 namespace {
-#ifdef _WIN32
-using Socket = SOCKET;
-constexpr Socket kNoSocket = INVALID_SOCKET;
-void close_socket(Socket s) { closesocket(s); }
-uint32_t process_id() { return uint32_t(GetCurrentProcessId()); }
-void sleep_ms(unsigned ms) { Sleep(ms); }
-// A receive that timed out or would block: poll again.
-bool recv_timed_out() {
-    const int err = WSAGetLastError();
-    return err == WSAETIMEDOUT || err == WSAEWOULDBLOCK;
-}
-void set_timeout(Socket s, int option, unsigned ms) {
-    const DWORD v = ms;
-    setsockopt(s, SOL_SOCKET, option, reinterpret_cast<const char*>(&v), sizeof(v));
-}
-#else
 using Socket = int;
 constexpr Socket kNoSocket = -1;
 void close_socket(Socket s) { close(s); }
@@ -50,7 +28,6 @@ void set_timeout(Socket s, int option, unsigned ms) {
     v.tv_usec = suseconds_t(ms % 1000) * 1000;
     setsockopt(s, SOL_SOCKET, option, &v, sizeof(v));
 }
-#endif
 
 // An environment variable, empty when unset.
 std::string env(const char* name) {
@@ -78,14 +55,6 @@ int hexval(char c) {
 // directory: vrserver runs in Steam's runtime container, which shares home but not /run/user.
 std::string link_file_path() {
     std::string dir = env("OPENLINK_LINK_DIR");
-#ifdef _WIN32
-    const char sep = '\\';
-    if (dir.empty()) {
-        dir = env("LOCALAPPDATA");
-        if (dir.empty()) return {};
-        dir += "\\OpenLink";
-    }
-#else
     const char sep = '/';
     if (dir.empty()) {
         dir = env("XDG_STATE_HOME");
@@ -96,7 +65,6 @@ std::string link_file_path() {
         }
         dir += "/openlink";
     }
-#endif
     return dir + sep + "driver-link.token";
 }
 
@@ -113,12 +81,8 @@ bool read_file(const std::string& path, std::string& out) {
 // Sends everything or fails. The socket is blocking with a send timeout.
 bool send_all(Socket s, const uint8_t* p, size_t n) {
     while (n) {
-#ifdef _WIN32
-        const int w = send(s, reinterpret_cast<const char*>(p), int(n > 65536 ? 65536 : n), 0);
-#else
         const ssize_t w = send(s, p, n > 65536 ? 65536 : n, MSG_NOSIGNAL);
         if (w < 0 && errno == EINTR) continue;
-#endif
         if (w <= 0) return false;
         p += w;
         n -= size_t(w);
@@ -231,10 +195,6 @@ bool LinkClient::send_frame(const FrameMsg& frame) { return enqueue(encode_frame
 bool LinkClient::send_haptic(const HapticMsg& haptic) { return enqueue(encode_haptic(haptic), true); }
 
 void LinkClient::run() {
-#ifdef _WIN32
-    WSADATA wsa{};
-    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) return;
-#endif
     unsigned backoff_ms = 250;
     while (!stop_.load()) {
         bool served = false;
@@ -270,9 +230,6 @@ void LinkClient::run() {
         backoff_ms = served ? 250 : (backoff_ms < 4000 ? backoff_ms * 2 : 4000);
         for (unsigned waited = 0; waited < backoff_ms && !stop_.load(); waited += 50) sleep_ms(50);
     }
-#ifdef _WIN32
-    WSACleanup();
-#endif
 }
 
 }  // namespace ulnk::link

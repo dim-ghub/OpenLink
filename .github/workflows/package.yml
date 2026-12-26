@@ -13,11 +13,7 @@ env:
 
 jobs:
   package:
-    name: package (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [ubuntu-24.04, windows-2025]
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,19 +35,19 @@ jobs:
         run: |
           mkdir dist
           cp target/release/openlink* dist/ 2>/dev/null || true
-          rm -f dist/*.d dist/*.pdb
+          rm -f dist/*.d
           cp LICENSE dist/
           ls -l dist
       - name: Scan the build output for private material
         shell: bash
         # Embedded build paths would reveal account-specific locations.
         run: |
-          if grep -rIlaE '[A-Za-z]:\\Users\\|/home/[a-z]|/Users/[A-Za-z]' dist/openlink* ; then
+          if grep -rIlaE '/home/[a-z]|/Users/[A-Za-z]' dist/openlink* ; then
             echo "build output contains account-specific paths" >&2; exit 1
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: openlink-${{ matrix.os }}
+          name: openlink-linux-x86_64
           path: dist/
           if-no-files-found: error
           retention-days: 14

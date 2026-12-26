@@ -316,24 +316,6 @@ pub fn handle(state: &mut State, request: Request) -> Result<Action, &'static st
 #[cfg(unix)]
 pub use imp::{ctl, serve};
 
-#[cfg(not(unix))]
-pub fn serve(_: &SessionArgs, _: &mut impl Write, err: &mut impl Write) -> u8 {
-    let _ = writeln!(
-        err,
-        "error: `openlink service` is not available on this system yet; use the desktop app."
-    );
-    crate::commands::EXIT_NOT_IMPLEMENTED
-}
-
-#[cfg(not(unix))]
-pub fn ctl(_: &str, _: &mut impl Write, err: &mut impl Write) -> u8 {
-    let _ = writeln!(
-        err,
-        "error: `openlink ctl` is not available on this system yet."
-    );
-    crate::commands::EXIT_NOT_IMPLEMENTED
-}
-
 fn lock(m: &Mutex<State>) -> MutexGuard<'_, State> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }

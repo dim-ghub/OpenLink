@@ -1,12 +1,10 @@
-//! Which PC audio devices the headset uses.
+//! PC audio devices for the headset.
 //!
-//! Windows: a virtual USB headset (see `usb_audio`) is plugged in while a headset is connected.
-//! Linux: a virtual sink and a virtual source are created through `pactl` (PulseAudio or
-//! pipewire-pulse) and made the defaults while a headset is connected. In both cases a helper
-//! process puts the previous default devices back when its standard input closes.
+//! A virtual sink and a virtual source are created through `pactl` (PulseAudio or
+//! pipewire-pulse) and made the defaults while a headset is connected. A helper process restores
+//! the previous default devices when its standard input closes.
 //!
-//! Verification status: the Windows device was tested against Windows with `openlink usb-audio`.
-//! The Linux path has not been run.
+//! Status: not yet tested on hardware.
 
 use std::io::{BufRead as _, BufReader};
 use std::process::{Child, Command, Stdio};
@@ -132,7 +130,6 @@ pub struct AudioSetup {
     /// `Some(microphone)` when there are Linux devices to make the defaults.
     switch: Option<bool>,
     held: Option<Held>,
-    usb: Option<crate::usb_audio::windows::Headset>,
     // Dropped last: the devices must outlive the capture, the player and the switch.
     _devices: Option<Held>,
 }
@@ -140,14 +137,6 @@ pub struct AudioSetup {
 impl AudioSetup {
     /// Opens the devices. Nothing is made the default yet; see [`Self::connected`].
     pub fn start(options: Options) -> Result<Self, String> {
-        if cfg!(target_os = "linux") {
-            Self::start_linux(options)
-        } else {
-            Self::start_windows(options)
-        }
-    }
-
-    fn start_linux(options: Options) -> Result<Self, String> {
         let microphone = options.microphone;
         let devices = Held::start(sh(linux_devices_script()))
             .map_err(|e| format!("{e} (is pactl installed and PulseAudio or PipeWire running?)"))?;
@@ -189,48 +178,12 @@ impl AudioSetup {
             messages,
             switch: options.switch_defaults.then_some(microphone),
             held: None,
-            usb: None,
             _devices: Some(devices),
-        })
-    }
-
-    fn start_windows(options: Options) -> Result<Self, String> {
-        use std::sync::{Arc, Mutex};
-        if !cfg!(windows) {
-            return Err("PC audio is supported on Windows and Linux".into());
-        }
-        let speaker = Arc::new(Mutex::new(crate::audio_capture::BlockQueue::default()));
-        let microphone = Arc::new(Mutex::new(crate::audio_mic::JitterBuffer::boosted(48_000)));
-        let defaults = crate::usb_audio::windows::Defaults {
-            playback: options.switch_defaults,
-            recording: options.switch_defaults && options.microphone,
-        };
-        let usb = crate::usb_audio::windows::Headset::start(
-            Arc::clone(&speaker),
-            Arc::clone(&microphone),
-            defaults,
-        )?;
-        Ok(Self {
-            capture: crate::audio_capture::Capture::from_queue(speaker),
-            mic: options
-                .microphone
-                .then(|| crate::audio_mic::MicOutput::to_buffer(microphone)),
-            messages: vec![
-                "Audio: \"OpenLink Virtual Audio Device\" appears in Windows while the headset is connected."
-                    .to_owned(),
-            ],
-            switch: None,
-            held: None,
-            usb: Some(usb),
-            _devices: None,
         })
     }
 
     /// Call when a headset session starts: makes the headset devices the system defaults.
     pub fn connected(&mut self) -> Result<(), String> {
-        if let Some(usb) = &mut self.usb {
-            usb.attach();
-        }
         if self.held.is_some() {
             return Ok(());
         }
@@ -242,9 +195,6 @@ impl AudioSetup {
 
     /// Call when the session is over: puts the previous default devices back.
     pub fn disconnected(&mut self) {
-        if let Some(usb) = &mut self.usb {
-            usb.detach();
-        }
         self.held = None;
     }
 }

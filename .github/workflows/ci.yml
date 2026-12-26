@@ -16,8 +16,7 @@ env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
 
-# CI runs on generic hosted runners. It cannot exercise a Quest, a GPU or
-# SteamVR, so a green build says nothing about those.
+# Hosted runners have no headset, GPU or SteamVR; those are tested by hand.
 jobs:
   privacy:
     runs-on: ubuntu-24.04
@@ -29,18 +28,12 @@ jobs:
         run: bash scripts/privacy-scan.sh
 
   gate:
-    name: gate (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, windows-2025]
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: Toolchain
-        shell: bash
         run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy && rustup default stable
       - name: Format
         run: cargo fmt --all --check
@@ -74,22 +67,23 @@ jobs:
         run: cargo install cargo-deny --locked --version 0.22.3 && cargo deny check
 
   driver:
-    # Builds the C++ SteamVR driver and runs its unit tests, then the interop test against the
-    # real Rust listener. No GPU, SteamVR or headset is available: the encoder probe is built
-    # but cannot run, so a green job says nothing about video.
-    runs-on: windows-2025
+    # Builds the SteamVR driver, runs its unit tests, then runs the interop test against the Rust
+    # driver-link listener. GPU probes are built but not run.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Packages
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake g++ pkg-config libvulkan-dev libva-dev
       - name: Build driver and run its tests
-        shell: pwsh
-        run: ./scripts/build-driver.ps1
+        run: |
+          cmake -S driver -B build/driver -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/driver --parallel
+          ctest --test-dir build/driver --output-on-failure
       - name: Toolchain
-        shell: bash
         run: rustup toolchain install stable --profile minimal && rustup default stable
       - name: Interop with the Rust driver-link listener
-        shell: pwsh
-        run: |
-          $env:OPENLINK_CPP_INTEROP_EXE = Join-Path $PWD "target/driver-build/interop_client.exe"
-          cargo test -p openlink-server --test cpp_interop --locked -- --ignored
+        env:
+          OPENLINK_CPP_INTEROP_EXE: ${{ github.workspace }}/build/driver/interop_client
+        run: cargo test -p openlink-server --test cpp_interop --locked -- --ignored

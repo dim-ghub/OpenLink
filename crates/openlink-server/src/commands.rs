@@ -43,31 +43,6 @@ fn execute(
         Command::Service { session } => crate::service::serve(session, out, err),
         Command::Ctl { request } => crate::service::ctl(request, out, err),
         Command::Forget => forget(open, out, err),
-        Command::Doctor => {
-            let stored = open()
-                .and_then(|s| s.load())
-                .map(|r| r.is_some())
-                .map_err(|e| e.to_string());
-            crate::setup::doctor_command(stored, out, err)
-        }
-        Command::UsbAudio {
-            no_mic,
-            keep_default_devices,
-            tone,
-            seconds,
-        } => crate::usb_audio_cmd::run(
-            crate::audio_system::Options {
-                microphone: !no_mic,
-                switch_defaults: !keep_default_devices,
-            },
-            *tone,
-            *seconds,
-            out,
-            err,
-        ),
-        Command::Setup { driver_dir } => {
-            crate::setup::setup_command(driver_dir.as_deref(), out, err)
-        }
         Command::Advertise {
             address,
             port,
@@ -92,9 +67,6 @@ fn execute(
                 | Command::Service { .. }
                 | Command::Ctl { .. }
                 | Command::Forget
-                | Command::Doctor
-                | Command::Setup { .. }
-                | Command::UsbAudio { .. }
                 | Command::InspectFrames { .. }
                 | Command::Advertise { .. } => {
                     unreachable!("handled above")

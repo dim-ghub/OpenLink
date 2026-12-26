@@ -142,15 +142,6 @@ impl Capture {
             child: Some(child),
         })
     }
-
-    /// A capture fed by whoever holds the queue; silence while nothing is pushed.
-    pub fn from_queue(queue: Arc<Mutex<BlockQueue>>) -> Self {
-        Self {
-            queue,
-            description: "48000 Hz stereo".into(),
-            child: None,
-        }
-    }
 }
 
 impl Drop for Capture {
