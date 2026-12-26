@@ -1,9 +1,8 @@
 //! Console output that never blocks the caller.
 //!
-//! A terminal can stop accepting output for as long as it likes (on Windows, selecting text in
-//! the console window pauses every writer). The session loop prints status lines, so writing to
-//! stdout directly would freeze the stream; instead lines go to a thread that does the writing,
-//! and are dropped if it falls far behind.
+//! A terminal can stop accepting output for an arbitrary time. The session loop prints status
+//! lines, so writing to stdout directly would freeze the stream; instead lines go to a thread that
+//! does the writing, and are dropped if it falls far behind.
 
 use std::io::{self, Write};
 use std::sync::mpsc::{self, SyncSender};

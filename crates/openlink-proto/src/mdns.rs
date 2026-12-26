@@ -1,7 +1,7 @@
 //! Minimal DNS/mDNS message codec (RFC 1035 wire format, RFC 6762 usage).
 //!
 //! Supports exactly the record types the Air Link discovery exchange uses
-//! (PTR, SRV, TXT, A, NSEC; protocol note 01). Decoding follows name
+//! (PTR, SRV, TXT, A, NSEC; `docs/protocol/01-discovery.md`). Decoding follows name
 //! compression pointers with a hop limit and never panics on hostile input;
 //! encoding writes uncompressed names, which every resolver must accept.
 

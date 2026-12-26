@@ -1,9 +1,6 @@
 //! Haptics topic (`0x07`): simple controller vibration messages.
 //!
-//! Source: the prototype's `haptic_wire.py` and protocol note 12 (RemoteHeadset serializer at
-//! `0x2f5d40`, the headset's receiver at `0x22f690`). Verification: byte layout unit-tested
-//! here; the prototype's events made both controllers vibrate on one Quest 3 (a 0.6 s, 120 Hz,
-//! 0.8 amplitude event). Not verified: other frequencies, the unit of the first scalar (the
+//! Layout: `docs/protocol/05-streaming-session.md`. Unknown: the unit of the first scalar (the
 //! headset's playback ignores it), the clock the timestamp is read against, and legacy pulses.
 //!
 //! One message is two frames on the topic: a 12-byte prefix (`seq u32`, `0 u32`, segment length

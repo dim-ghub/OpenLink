@@ -5,7 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 
-namespace ulnk::linux_vr {
+namespace openlink::linux_vr {
 
 namespace {
 
@@ -365,4 +365,4 @@ DirectDisplay::Stats DirectDisplay::stats() const {
     return s;
 }
 
-}  // namespace ulnk::linux_vr
+}  // namespace openlink::linux_vr

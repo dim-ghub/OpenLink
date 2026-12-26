@@ -5,14 +5,13 @@
 //! and connection state back. Messages are length-prefixed and little-endian; the decoder is
 //! incremental and bounded, and any error is fatal for the connection.
 //!
-//! Verification: round trips, fixed golden vectors (also listed in the document so a C++
-//! implementation can test against the same bytes) and hostile-input tests. No driver exists
-//! yet, so nothing here has been exercised by a second implementation.
+//! Tested with round trips, hostile input and golden vectors; the vectors are also listed in the
+//! document, and the C++ driver tests against the same bytes.
 
 use crate::error::ProtoError;
 
 pub const VERSION: u16 = 1;
-pub const MAGIC: [u8; 4] = *b"ULNK";
+pub const MAGIC: [u8; 4] = *b"OLNK";
 /// Largest message body accepted (an HEVC access unit plus its header).
 pub const MAX_BODY: usize = 8 * 1024 * 1024;
 pub const TOKEN_LEN: usize = 16;
@@ -118,7 +117,7 @@ impl FrameTiming {
     const WIRE_LEN: usize = 16;
 }
 
-/// A summary of recent picture latency, server to driver, for the performance panel. All values
+/// A summary of recent picture latency, server to driver, for diagnostics. All values
 /// are microseconds over the most recent pictures; `total` runs from the compositor handing a
 /// picture over to its last byte being written to the headset's socket (the loopback hop between
 /// driver and server is not measured and is assumed to be negligible).
@@ -187,7 +186,7 @@ pub enum Message {
     Floor {
         y_m: f32,
     },
-    /// Server to driver: recent picture latency, for the performance panel.
+    /// Server to driver: recent picture latency, for diagnostics.
     Latency(Latency),
     /// Server to driver: the share of the requested video bit rate that may be used, in percent
     /// (10 to 100). Sent when the network or the headset cannot keep up.
@@ -865,7 +864,7 @@ mod tests {
         };
         assert_eq!(
             hex(&hello.encode().unwrap()),
-            "2000000001000000554c4e4b01000000303132333435363738396162636465660d0c0b0a"
+            "20000000010000004f4c4e4b01000000303132333435363738396162636465660d0c0b0a"
         );
         assert_eq!(
             hex(&Message::Welcome {

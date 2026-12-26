@@ -13,7 +13,7 @@
 #include <cstdlib>
 #include <string>
 
-namespace ulnk::link {
+namespace openlink::link {
 
 namespace {
 using Socket = int;
@@ -232,9 +232,9 @@ void LinkClient::run() {
     }
 }
 
-}  // namespace ulnk::link
+}  // namespace openlink::link
 
-namespace ulnk::link {
+namespace openlink::link {
 
 // Runs one connection to completion. Returns true if the server accepted us (Welcome).
 bool LinkClient::serve(uintptr_t sock, const LinkTarget& target) {
@@ -325,13 +325,13 @@ bool LinkClient::serve(uintptr_t sock, const LinkTarget& target) {
     return welcomed;
 }
 
-}  // namespace ulnk::link
+}  // namespace openlink::link
 
-namespace ulnk::link {
+namespace openlink::link {
 bool server_advertised() {
     const std::string path = link_file_path();
     std::string text;
     LinkTarget target;
     return !path.empty() && read_file(path, text) && parse_target(text.data(), text.size(), target);
 }
-}  // namespace ulnk::link
+}  // namespace openlink::link

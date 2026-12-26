@@ -6,7 +6,7 @@
 #include <cstdio>
 #include <cstring>
 
-namespace ulnk::linux_vr {
+namespace openlink::linux_vr {
 
 namespace {
 constexpr uint32_t fourcc(char a, char b, char c, char d) {
@@ -66,7 +66,7 @@ bool DmabufAllocator::init(Log sink) {
     std::vector<VkPhysicalDevice> devices(n);
     vkEnumeratePhysicalDevices(instance_, &n, devices.data());
     // A discrete GPU first, then an integrated one; never a CPU renderer.
-    // TODO(multi-GPU): pick the GPU the compositor uses.
+    // With several GPUs, this should pick the one the compositor uses.
     for (VkPhysicalDeviceType want : {VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU, VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU}) {
         for (VkPhysicalDevice d : devices) {
             VkPhysicalDeviceProperties p;
@@ -392,4 +392,4 @@ bool DmabufAllocator::transfer(const DmabufImage& image, std::vector<uint8_t>& r
     return ok;
 }
 
-}  // namespace ulnk::linux_vr
+}  // namespace openlink::linux_vr

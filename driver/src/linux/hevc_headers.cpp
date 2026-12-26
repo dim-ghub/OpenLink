@@ -1,6 +1,6 @@
 #include "linux/hevc_headers.h"
 
-namespace ulnk::linux_vr {
+namespace openlink::linux_vr {
 
 void BitWriter::u(uint32_t bits, uint64_t value) {
     for (uint32_t i = bits; i-- > 0;) {
@@ -256,4 +256,4 @@ std::vector<uint8_t> slice_header(const HevcConfig& c, const SliceInfo& s, size_
     return out;
 }
 
-}  // namespace ulnk::linux_vr
+}  // namespace openlink::linux_vr

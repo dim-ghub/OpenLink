@@ -1,13 +1,13 @@
-//! The headset's play-area boundary, as returned to a RUNTIMEIPC call (protocol note 12, third
-//! pass). The outline lies in one horizontal plane, and that plane's height is the floor in the
-//! headset's tracking space, which differs from session to session.
+//! The headset's play-area boundary, as returned to a RUNTIMEIPC call
+//! (`docs/protocol/07-runtimeipc.md`). The outline lies in one horizontal plane, and that
+//! plane's height is the floor in the headset's tracking space, which differs from session to
+//! session.
 //!
 //! Layout of the reply body: an 11-byte header (`05 00 01`, a 4-byte type hash, a `u16` whose
 //! meaning is unknown, `19 00`), then N points of three little-endian `f32` (x, y, z), then one
-//! pad byte. Status: decoded from official captures (three distinct sessions, N = 358 and 388,
-//! the same y in every point of a message). That the outline is the guardian boundary and its y
-//! is the floor is inferred, not confirmed on a headset. The parser rejects anything that does
-//! not fit, so a layout surprise is an error, never a wrong floor.
+//! pad byte. Every point of a message shares the same y. That the outline is the guardian
+//! boundary and its y the floor is inferred. The parser rejects anything that does not fit, so
+//! an unexpected layout is an error, never a wrong floor.
 
 use crate::error::ProtoError;
 

@@ -1,10 +1,7 @@
 //! Audio topic (`0x06`) messages.
 //!
-//! Source: protocol note 13 and the prototype's `audio_probe.py`. Verification: byte layout
-//! unit-tested here; the prototype's 440 Hz tone was heard on a Quest 3 (one run), and playback
-//! mode, negotiation, clock conversion and latency are otherwise unverified. Microphone decoding
-//! follows the capture analysis in note 13 (mono signed 16-bit, 960-byte buffers) and has not
-//! been exercised against a live headset by this crate.
+//! Playback is 48 kHz stereo `f32` in 10 ms blocks; the microphone is mono signed 16-bit in
+//! 960-byte buffers.
 //!
 //! Each message is two frames on the topic: a 12-byte prefix (`seq u32`, `0 u32`, segment
 //! length in 8-byte words `u32`), then `seq + 1` followed by a bare Cap'n Proto segment whose

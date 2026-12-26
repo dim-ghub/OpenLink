@@ -1,9 +1,6 @@
 //! Calls on a RUNTIMEIPC object and a reader for the headset's messages on that topic.
 //!
-//! Source: protocol note 12, fourth pass (decoded from official captures; layout checked
-//! field by field, values in the tests are invented). Verification status: unit tests against
-//! the hand-built example in the note only. No call by this implementation has been tried on a
-//! headset, so whether it answers an unsolicited call is unverified.
+//! Layout: `docs/protocol/07-runtimeipc.md`. Test values are invented.
 //!
 //! Every message is four frames on tag `0x1f` (announce, offer with header and body sizes, raw
 //! header, body padded to four bytes), each starting with the PC's per-topic sequence number.
@@ -365,7 +362,7 @@ mod tests {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The start burst and the boundary request (note 12, fifth pass).
+// The start burst and the boundary request.
 // ---------------------------------------------------------------------------------------------
 
 const KIND_LOOKUP: u32 = 1;

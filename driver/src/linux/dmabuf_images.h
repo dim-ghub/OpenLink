@@ -2,8 +2,7 @@
 // and exported as DMA-BUFs (VK_EXT_image_drm_format_modifier), so the same memory can be handed to
 // SteamVR (IPCResourceManager::ImportDmabuf) and to the video encoder (VA-API imports DMA-BUFs).
 //
-// Status: used by the display probe, where SteamVR rendered into these images on one AMD GPU
-// (RADV); tests/dmabuf_images_probe.cpp allocates and reads one back. See docs/linux-driver.md.
+// tests/dmabuf_images_probe.cpp allocates one and reads it back. See docs/linux-driver.md.
 #pragma once
 
 #include <vulkan/vulkan.h>
@@ -13,7 +12,7 @@
 #include <string>
 #include <vector>
 
-namespace ulnk::linux_vr {
+namespace openlink::linux_vr {
 
 constexpr uint64_t kDrmModInvalid = 0x00ffffffffffffffULL;
 constexpr uint64_t kDrmModLinear = 0;
@@ -84,4 +83,4 @@ private:
     PFN_vkGetImageDrmFormatModifierPropertiesEXT get_modifier_ = nullptr;
 };
 
-}  // namespace ulnk::linux_vr
+}  // namespace openlink::linux_vr

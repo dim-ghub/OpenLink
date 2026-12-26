@@ -7,7 +7,7 @@
 // headset's refresh rate (with no real display, nothing else does).
 //
 // Limits: only the first layer of a frame (the scene) is encoded; overlays such as the SteamVR
-// dashboard drawn over a running game are not composited. Status: see docs/linux-driver.md.
+// dashboard drawn over a running game are not composited.
 #pragma once
 
 #include <atomic>
@@ -28,7 +28,7 @@
 #include "openvr_driver.h"
 #include "video/rate_control.h"
 
-namespace ulnk::linux_vr {
+namespace openlink::linux_vr {
 
 class DirectDisplay final : public vr::IVRDriverDirectModeComponent {
 public:
@@ -140,4 +140,4 @@ private:
     uint64_t pace_epoch_ = 0;  // the previous PostPresent wake
 };
 
-}  // namespace ulnk::linux_vr
+}  // namespace openlink::linux_vr

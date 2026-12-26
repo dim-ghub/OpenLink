@@ -112,15 +112,14 @@ pub struct SessionArgs {
     /// With --driver-link: give the picture's centre more pixels than its edges, by this many
     /// percent (1 to 100; a flat projection gives the edges the most). The driver resamples and
     /// the headset's mesh undoes it. A negative value reverses the mesh only, to test which way
-    /// the headset reads it. Costs the game up to 35% more render pixels per side. Unverified on a
-    /// headset.
+    /// the headset reads it. Costs the game up to 35% more render pixels per side. Experimental.
     #[arg(long, requires = "driver_link", value_parser = clap::value_parser!(i32).range(-100..=100), allow_negative_numbers = true)]
     pub sharp_centre: Option<i32>,
     /// Take pictures from the SteamVR driver over the local link instead of a test source.
     #[arg(long, conflicts_with_all = ["test_image", "test_pattern"])]
     pub driver_link: bool,
     /// Headset audio and microphone, as PC audio devices that exist while the headset is
-    /// connected. Windows needs usbip-win2 (see `openlink setup`); Linux uses pactl.
+    /// connected (created through pactl).
     #[arg(long, conflicts_with = "test_tone")]
     pub audio: bool,
     /// With --audio: leave the microphone off.
@@ -130,8 +129,7 @@ pub struct SessionArgs {
     #[arg(long, requires = "audio")]
     pub keep_default_devices: bool,
     /// Ask the headset where its floor is (its play-area boundary) and give that height to the
-    /// SteamVR driver. Not yet tried on a headset; if the headset does not answer, the fixed
-    /// floor offset stays.
+    /// SteamVR driver. If the headset does not answer, the fixed floor offset is kept.
     #[arg(long, requires = "driver_link")]
     pub floor: bool,
     /// After launch, play a quiet 440 Hz test tone on the headset. Diagnostic.
@@ -176,7 +174,7 @@ pub enum Command {
         request: String,
     },
     /// Advertise this PC to headsets over mDNS until interrupted (diagnostic).
-    /// Only advertises: nothing accepts connections yet, so a headset that selects it will fail.
+    /// Only advertises: nothing accepts connections, so a headset that selects it will fail.
     Advertise {
         /// This PC's IPv4 address on the headset's network.
         #[arg(long)]

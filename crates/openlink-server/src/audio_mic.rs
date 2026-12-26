@@ -1,9 +1,7 @@
 //! The headset microphone, played into a PC audio device that applications can record from.
 //!
-//! The headset sends 48 kHz mono signed 16-bit buffers on the audio topic. On Windows they go
-//! through the jitter buffer (with gain) into the virtual USB headset's microphone endpoint; on
-//! Linux they are piped to `pacat` (see `audio_system`; never run). The jitter buffer is plain
-//! code with unit tests.
+//! The headset sends 48 kHz mono signed 16-bit buffers on the audio topic; they are piped to
+//! `pacat` (see `audio_system`).
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};

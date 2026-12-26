@@ -40,7 +40,7 @@ pub struct Summary {
 }
 
 impl Summary {
-    /// What the performance panel needs.
+    /// The summary sent to the driver.
     pub fn to_wire(self) -> Latency {
         Latency {
             samples: self.samples,

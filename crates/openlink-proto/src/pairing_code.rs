@@ -1,11 +1,9 @@
-//! Six-digit confirmation code (protocol note 11, section 10.4).
+//! Six-digit confirmation code (`docs/protocol/04-control-messages.md` §6.2).
 //!
 //! `code = u32le(SHA256(client_fp || server_fp || (client_value XOR server_value))[0..4]) % 1_000_000`
 //!
-//! Status: the formula is verified-by-analysis; the headset-side agreement has
-//! not been re-tested against this implementation, so a live pairing run is
-//! still needed. The code is a short-lived secret: it may be shown for user
-//! confirmation but is never `Debug`/`Display`-formatted into logs by accident.
+//! The code is a short-lived secret: it may be shown for user confirmation but
+//! is never `Debug`/`Display`-formatted into logs.
 
 use sha2::{Digest, Sha256};
 

@@ -5,7 +5,7 @@
 
 #include "linux/hevc_headers.h"
 
-using namespace ulnk::linux_vr;
+using namespace openlink::linux_vr;
 
 static int failures = 0;
 #define CHECK(c)                                                         \

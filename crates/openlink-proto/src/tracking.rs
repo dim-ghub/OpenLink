@@ -1,17 +1,13 @@
 //! Headset tracking topics: message reassembly and decoding.
 //!
-//! Source: the prototype's `stream_topics.py`, `head_pose.py` and `controller_inputs.py`
-//! (protocol notes 11 §39 and 12). Verification: unit tests against messages built here, plus
-//! the prototype's use against a headset; **not yet checked on hardware by this crate**.
+//! Layouts: `docs/protocol/05-streaming-session.md`.
 //!
 //! Topic `0x22` messages carry the head pose and controller poses; topic `0x23` messages carry
 //! controller input state. Each message is two frames on the topic: a 12-byte header frame
 //! (`seq u32`, `0 u32`, length in 8-byte units `u32`), then a frame holding `seq + 1` followed
 //! by a bare Cap'n Proto segment (no segment table) of exactly that length.
 //!
-//! Wire values are reported as observed. The meaning of the unmapped press bits is unknown; in
-//! particular the system ("Meta") button and the menu button are not established (the menu bit
-//! `0x0010_0000` on the left controller is a candidate only).
+//! Wire values are reported as observed; unmapped press bits are passed through.
 
 use crate::capnp::{Message, StructReader};
 use crate::error::ProtoError;
@@ -155,8 +151,8 @@ pub fn decode_poses(segment: &[u8]) -> Result<Poses, ProtoError> {
 pub struct ControllerInput {
     /// 0 = left, 1 = right.
     pub device: u8,
-    /// Press bits. Known: left X `0x100`, Y `0x200`, stick `0x400`; right A `1`, B `2`, stick
-    /// `4`. Left `0x0010_0000` is a menu *candidate*. The rest are unmapped.
+    /// Press bits. Known: left X `0x100`, Y `0x200`, stick `0x400`, menu `0x4000_0000`; right A
+    /// `1`, B `2`, stick `4`, Meta `0x0100_0000`. The rest are unmapped.
     pub pressed: u32,
     /// Touch bits (unmapped).
     pub touched: u32,
@@ -167,8 +163,7 @@ pub struct ControllerInput {
 }
 
 impl ControllerInput {
-    /// Trigger travel, 0 released to 1 fully pressed. The inversion is the prototype's observed
-    /// behaviour, kept by its hardware-verified driver.
+    /// Trigger travel, 0 released to 1 fully pressed (the wire value is inverted).
     pub fn trigger(&self) -> f32 {
         1.0 - self.trigger_raw
     }

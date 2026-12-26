@@ -12,7 +12,7 @@
 
 #include "linux/vaapi_encoder.h"
 
-using namespace ulnk::linux_vr;
+using namespace openlink::linux_vr;
 
 static void draw(std::vector<uint8_t>& px, uint32_t w, uint32_t h, int frame, int eye) {
     px.resize(size_t(w) * h * 4);
@@ -47,7 +47,7 @@ int main(int argc, char** argv) {
     for (auto& e : eyes)
         if (!alloc.create(eye_w, eye_h, VK_FORMAT_R8G8B8A8_SRGB, mods, e)) return 3;
 
-    ulnk::video::EncoderParams params;
+    openlink::video::EncoderParams params;
     params.width = eye_w * 2;
     params.height = eye_h;
     params.fps = 72;
@@ -71,7 +71,7 @@ int main(int argc, char** argv) {
             draw(px, eye_w, eye_h, f, e);
             if (!alloc.upload(eyes[e], px)) return 6;
         }
-        ulnk::video::EncodedFrame frame;
+        openlink::video::EncodedFrame frame;
         std::string error;
         const auto t0 = std::chrono::steady_clock::now();
         const EyeSource left{&eyes[0]}, right{&eyes[1]};

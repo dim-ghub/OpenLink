@@ -5,7 +5,7 @@
 
 #include "link/link_codec.h"
 
-using namespace ulnk::link;
+using namespace openlink::link;
 
 static int failures = 0;
 #define CHECK(cond)                                                          \
@@ -85,7 +85,7 @@ int main() {
     const uint8_t token[kTokenLen] = {'0', '1', '2', '3', '4', '5', '6', '7',
                                       '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'};
     CHECK(hex(encode_hello(token, 0x0A0B0C0D)) ==
-          "2000000001000000554c4e4b01000000303132333435363738396162636465660d0c0b0a");
+          "20000000010000004f4c4e4b01000000303132333435363738396162636465660d0c0b0a");
 
     {
         FrameMsg f;

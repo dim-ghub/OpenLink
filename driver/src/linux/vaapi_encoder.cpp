@@ -18,7 +18,7 @@
 
 #include "video/rate_control.h"
 
-namespace ulnk::linux_vr {
+namespace openlink::linux_vr {
 
 namespace {
 
@@ -527,4 +527,4 @@ bool VaapiEncoder::encode(const EyeSource& left, const EyeSource& right, bool fo
     return true;
 }
 
-}  // namespace ulnk::linux_vr
+}  // namespace openlink::linux_vr

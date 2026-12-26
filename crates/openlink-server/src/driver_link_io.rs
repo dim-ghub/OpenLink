@@ -3,8 +3,7 @@
 //!
 //! Threads: one accepts, and each connection has a reader and a writer. The session never blocks
 //! on the driver: outgoing messages go through a bounded queue and are dropped (and counted)
-//! when the driver is slow. Verified with a loopback test against the codec only; no real driver
-//! has connected.
+//! when the driver is slow.
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};

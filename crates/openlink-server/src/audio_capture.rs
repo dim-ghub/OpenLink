@@ -1,9 +1,7 @@
 //! PC audio for the headset: 48 kHz stereo samples cut into the 10 ms `f32` blocks the audio
 //! topic carries.
 //!
-//! The samples come from the virtual USB headset on Windows (`usb_audio`) and from a `parec`
-//! child process on Linux (never run). The block queue and silence filler are plain code with
-//! unit tests.
+//! The samples come from a `parec` child process (see `audio_system`).
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -52,8 +50,7 @@ impl BlockQueue {
     }
 }
 
-/// Keeps the stream to the headset continuous: the official client sends silent blocks while
-/// nothing plays, and Windows delivers no samples at all then.
+/// Keeps the stream to the headset continuous by sending silent blocks while nothing plays.
 #[derive(Default)]
 struct Silence {
     due: Option<std::time::Instant>,

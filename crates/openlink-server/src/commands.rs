@@ -16,7 +16,7 @@ use crate::trust::{SecretStore, StoreError, open_default_store};
 
 /// Exit code for command-line usage errors.
 pub const EXIT_USAGE: u8 = 2;
-/// Exit code for features that this build does not provide yet.
+/// Exit code for features that this build does not provide.
 pub const EXIT_NOT_IMPLEMENTED: u8 = 3;
 /// Exit code for invalid input to an implemented command.
 pub const EXIT_INVALID_INPUT: u8 = 4;
@@ -74,7 +74,7 @@ fn execute(
             };
             let _ = writeln!(
                 err,
-                "error: `openlink {name}` is not implemented yet; it needs {needs}, which a later milestone provides."
+                "error: `openlink {name}` is not implemented; it needs {needs}."
             );
             EXIT_NOT_IMPLEMENTED
         }

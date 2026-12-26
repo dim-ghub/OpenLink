@@ -2,8 +2,7 @@
 // Driver link codec: the C++ side of docs/driver-link.md. Pure and I/O free (no sockets,
 // clocks or logging) so it can be tested without SteamVR. Little-endian on the wire.
 //
-// Verification status: checked against the golden vectors in docs/driver-link.md by
-// tests/codec_test.cpp. Never run against a real server and headset.
+// Checked against the golden vectors in docs/driver-link.md by tests/codec_test.cpp.
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -11,7 +10,7 @@
 #include <optional>
 #include <vector>
 
-namespace ulnk::link {
+namespace openlink::link {
 
 constexpr uint16_t kVersion = 1;
 constexpr uint32_t kMaxBody = 8u * 1024u * 1024u;
@@ -90,7 +89,7 @@ struct FrameTimingMsg {
     uint32_t age_us = 0;     // compositor handed the picture over -> about to send
 };
 
-// Recent picture latency measured by the server (microseconds), for the performance panel.
+// Recent picture latency measured by the server (microseconds), for diagnostics.
 struct LatencyMsg {
     uint32_t samples = 0;
     uint32_t total_p50_us = 0, total_p95_us = 0;
@@ -156,7 +155,7 @@ inline std::vector<uint8_t> finish(std::vector<uint8_t> b) {
 
 inline std::vector<uint8_t> encode_hello(const uint8_t token[kTokenLen], uint32_t pid) {
     auto b = detail::start(Type::Hello, 28);
-    detail::put(b, "ULNK", 4);
+    detail::put(b, "OLNK", 4);
     detail::u16(b, kVersion);
     detail::u16(b, 0);
     detail::put(b, token, kTokenLen);
@@ -402,4 +401,4 @@ private:
     }
 };
 
-}  // namespace ulnk::link
+}  // namespace openlink::link

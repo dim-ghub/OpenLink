@@ -12,7 +12,7 @@
 #include <cstdint>
 #include <vector>
 
-namespace ulnk::linux_vr {
+namespace openlink::linux_vr {
 
 class BitWriter {
 public:
@@ -80,4 +80,4 @@ struct SliceInfo {
 // appends the slice data. `bit_length` receives the number of meaningful bits written.
 std::vector<uint8_t> slice_header(const HevcConfig& c, const SliceInfo& s, size_t& bit_length);
 
-}  // namespace ulnk::linux_vr
+}  // namespace openlink::linux_vr

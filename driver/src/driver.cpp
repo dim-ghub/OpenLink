@@ -1,13 +1,9 @@
 // OpenLink SteamVR driver: the OpenVR device model. It owns no network protocol of its own; the
 // OpenLink server (Rust) talks to the headset and this driver talks to the server over the
-// loopback driver link (docs/driver-link.md). Capture and GPU encoding live in video/.
+// loopback driver link (docs/driver-link.md).
 //
-// Windows: a display redirect device with a virtual display (Direct3D 11, Media Foundation).
-// Linux: the headset itself carries a direct-mode component (DMA-BUF images, VA-API); see
-// docs/linux-driver.md for why Linux cannot use the virtual display.
-//
-// Verification status: builds; the pure codec and pose math are unit tested. NOT yet loaded by
-// SteamVR with this code, and never run against the server or a headset.
+// The headset device carries a direct-mode component: the compositor renders into DMA-BUF images
+// the driver allocates, and the driver encodes them with VA-API (linux/, docs/linux-driver.md).
 
 #include <atomic>
 #include <chrono>
@@ -27,14 +23,14 @@
 
 namespace {
 
-using ulnk::link::ControllerEntry;
-using ulnk::link::LinkClient;
-using ulnk::link::LinkSnapshot;
-namespace dev = ulnk::device;
+using openlink::link::ControllerEntry;
+using openlink::link::LinkClient;
+using openlink::link::LinkSnapshot;
+namespace dev = openlink::device;
 
 constexpr uint64_t kStaleNs = 500'000'000ULL;  // tracking older than this is "lost"
 
-using Sink = ulnk::linux_vr::DirectDisplay;
+using Sink = openlink::linux_vr::DirectDisplay;
 
 uint64_t steady_ns() {
     return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -49,7 +45,7 @@ void log(const char* message) { vr::VRDriverLog()->Log(message); }
 // Size of one eye's picture; the stream is both eyes side by side. Set from the driver settings
 // before SteamVR asks (eye_width, eye_height).
 uint32_t g_fps = 72;
-// Time from SteamVR's idea of the display moment to light reaching the eyes: our encode, the
+// Time from SteamVR's idea of the display moment to light reaching the eyes: the encode, the
 // network, the headset's decode. SteamVR extrapolates the controllers that far ahead (milliseconds).
 float g_photon_ms = 25.f;
 // How much more of the picture the centre gets than the edges (0 to 1; the server's
@@ -72,7 +68,7 @@ float display_to_bias(float x, float strength) {
 uint32_t g_eye_w = 960;
 uint32_t g_eye_h = 1088;
 
-// Placeholder geometry: not calibrated for any headset (see docs/steamvr/01-registration.md).
+// Approximate geometry: not calibrated for any headset.
 class Display final : public vr::IVRDisplayComponent {
 public:
     void GetWindowBounds(int32_t* x, int32_t* y, uint32_t* w, uint32_t* h) override {
@@ -309,7 +305,6 @@ public:
         set_bool(trigger_touch_, v_trigger_touch_, e.trigger > 0.02f);
     }
     void release_input() { update_input(ControllerEntry{}); }
-    bool meta_down() const { return mask_.meta && (last_pressed_ & mask_.meta) != 0; }
 
 private:
     unsigned hand_;
@@ -333,7 +328,7 @@ public:
     vr::EVRInitError Init(vr::IVRDriverContext* context) override {
         VR_INIT_SERVER_DRIVER_CONTEXT(context);
         // Stay out of the way when no OpenLink server is running (and when a real headset is up).
-        if (!ulnk::link::server_advertised()) {
+        if (!openlink::link::server_advertised()) {
             log("OpenLink idle: no OpenLink server is running.");
             return vr::VRInitError_None;
         }
@@ -347,10 +342,10 @@ public:
         // What the server was started with (--refresh-hz, --video-mbps, --eye-size) wins over the
         // SteamVR settings.
         const auto option = [](const char* key) {
-            const int hint = ulnk::link::server_hint(key);
+            const int hint = openlink::link::server_hint(key);
             return hint >= 0 ? hint : int(vr::VRSettings()->GetInt32("driver_openlink", key));
         };
-        g_bias = float(std::clamp(ulnk::link::server_hint("centre_bias"), 0, 100)) / 100.f;
+        g_bias = float(std::clamp(openlink::link::server_hint("centre_bias"), 0, 100)) / 100.f;
         if (g_bias > 0.f) log("OpenLink picture: the centre gets more pixels than the edges.");
         uint32_t fps = uint32_t(option("fps"));
         if (fps < 30 || fps > 144) fps = 72;
@@ -386,8 +381,7 @@ public:
         // using the velocities given here, so noisy or too-large velocities overshoot. All of these
         // can be tuned in the driver settings; 0 gain turns prediction off.
         controller_gain_ = setting_float("controller_prediction_gain", 1.0f, 0.f, 2.f);
-        // Deliberately not the old "head_prediction_gain" key: an earlier tuning panel saved that
-        // one into people's SteamVR settings, where it overrode the default and shook the head.
+        // Not "head_prediction_gain": stale values of that key may remain in users' settings.
         head_gain_ = setting_float("head_prediction", 0.f, 0.f, 2.f);
         headset_velocity_ = setting_float("controller_velocity", 1.f, 0.f, 1.f) < 0.5f;
         age_compensation_ = setting_float("pose_age_compensation", 1.0f, 0.f, 1.f);
@@ -396,7 +390,7 @@ public:
         left_motion_.set_alpha(alpha);
         right_motion_.set_alpha(alpha);
         link_.start();
-        display_ = std::make_unique<ulnk::linux_vr::DirectDisplay>(
+        display_ = std::make_unique<openlink::linux_vr::DirectDisplay>(
             link_,
             [this](const vr::HmdMatrix34_t& render, bool have, uint64_t age_ns) {
                 return head_for_render(render, have, age_ns);
@@ -437,14 +431,14 @@ public:
         VR_CLEANUP_SERVER_DRIVER_CONTEXT();
     }
     // Declares the IPC resource manager version the direct-mode images need.
-    const char* const* GetInterfaceVersions() override { return ulnk::linux_vr::interface_versions(); }
+    const char* const* GetInterfaceVersions() override { return openlink::linux_vr::interface_versions(); }
 
     void RunFrame() override {
         vr::VREvent_t event{};
         while (vr::VRServerDriverHost()->PollNextEvent(&event, sizeof(event))) {
             if (event.eventType != vr::VREvent_Input_HapticVibration) continue;
             const auto& h = event.data.hapticVibration;
-            ulnk::link::HapticMsg msg;
+            openlink::link::HapticMsg msg;
             msg.duration_s = h.fDurationSeconds;
             msg.frequency_hz = h.fFrequency;
             msg.amplitude = h.fAmplitude;
@@ -461,19 +455,19 @@ public:
 
 private:
     // Linux: the compositor names the head pose it rendered each layer with (SubmitLayer).
-    ulnk::link::HeadEntry head_for_render(const vr::HmdMatrix34_t& render, bool have, uint64_t age_ns) {
+    openlink::link::HeadEntry head_for_render(const vr::HmdMatrix34_t& render, bool have, uint64_t age_ns) {
         return head_from_render(have && exact_pose_ ? &render : nullptr, int64_t(steady_ns() - age_ns));
     }
 
     // `render`: the head pose SteamVR rendered the picture with, if known; `entered`: when the
     // picture reached the driver. RenderMatch turns the pose back into the headset sample it came from.
-    ulnk::link::HeadEntry head_from_render(const vr::HmdMatrix34_t* render, int64_t entered) {
+    openlink::link::HeadEntry head_from_render(const vr::HmdMatrix34_t* render, int64_t entered) {
         const uint64_t extra_age_ns = steady_ns() - uint64_t(entered);
         std::lock_guard<std::mutex> lock(head_mutex_);
         if (render && head_.valid) {
             const int64_t now = int64_t(steady_ns());
             const int64_t expected = entered - 4'000'000;
-            ulnk::link::HeadEntry rendered;
+            openlink::link::HeadEntry rendered;
             switch (match_.match(history_, *render, now, expected, rendered)) {
                 case dev::RenderMatch::Result::kExact: ++exact_frames_; return rendered;
                 case dev::RenderMatch::Result::kClose: ++close_frames_; return rendered;
@@ -490,7 +484,7 @@ private:
     }
 
     // Raises the tracking origin from eye level to the floor and adds velocities for prediction.
-    vr::DriverPose_t shape_controller(const ControllerEntry& c, const ulnk::link::TrackingMsg& t, int64_t held,
+    vr::DriverPose_t shape_controller(const ControllerEntry& c, const openlink::link::TrackingMsg& t, int64_t held,
                                       double pitch, dev::Motion& motion) {
         auto pose = shape(dev::to_driver_pose(c.pose, c.pose_valid, dev::controller_age_ns(t.age_ns, t.head, c), held, pitch),
                           motion, c.pose.time_ns, c.pose_valid, controller_gain_);
@@ -582,9 +576,6 @@ private:
                 right_.Publish(shape_controller(t.right, t, held, right_.pitch(), right_motion_));
                 if (t.left.input_valid) left_.update_input(t.left); else left_.release_input();
                 if (t.right.input_valid) right_.update_input(t.right); else right_.release_input();
-                // The Meta button shows or hides the performance panel (on its press, not release).
-                const bool meta = right_.meta_down();
-                meta_was_down_ = meta;
             } else if (!fresh && !lost) {
                 lost = true;
                 lost_at = now;
@@ -635,11 +626,10 @@ private:
     std::mutex head_mutex_;
     uint32_t fps_ = 72, mbps_ = 100;
     std::atomic<float> pose_age_ms_{0.f};
-    bool meta_was_down_ = false;
     dev::HeadHistory history_;
     std::atomic<float> render_pose_age_ms_{10.f};
     float render_lead_ms_ = 0.f;
-    ulnk::link::HeadEntry head_;
+    openlink::link::HeadEntry head_;
     uint64_t last_report_ = 0;
 };
 

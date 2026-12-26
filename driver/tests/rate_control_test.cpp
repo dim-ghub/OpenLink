@@ -3,7 +3,7 @@
 
 #include "video/rate_control.h"
 
-using namespace ulnk::video;
+using namespace openlink::video;
 
 static int failures = 0;
 #define CHECK(x) \

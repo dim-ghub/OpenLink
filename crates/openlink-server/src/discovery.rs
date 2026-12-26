@@ -1,11 +1,11 @@
-//! Air Link service advertisement (protocol note 01): the *PC* advertises
+//! Air Link service advertisement (`docs/protocol/01-discovery.md`): the *PC* advertises
 //! `_oculusal_sp_v2._tcp.local` and `_oculusal_sp._tcp.local`; the headset
 //! queries and then connects to the advertised port. Headsets do not advertise
 //! themselves, so there is no headset list to browse.
 //!
 //! [`Responder`] is pure: bytes in, bytes out, no sockets or clocks. Response
 //! shape (question echo, PTR answer, SRV/TXT/A/NSEC additionals, TTLs, no
-//! cache-flush bit) follows the official capture in note 01. Instance and
+//! cache-flush bit) matches the official PC software. Instance and
 //! host names are fixed to `OpenLink`/`openlink.local`, never the machine's name.
 
 use std::net::Ipv4Addr;

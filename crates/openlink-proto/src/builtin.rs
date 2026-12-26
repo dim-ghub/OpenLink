@@ -6,10 +6,7 @@
 //! masked; the headset sets them). `word1` is a message id: `1` for pairing messages, the
 //! request id for `Echo`. The same layout is used for the TLS pairing messages
 //! ([`crate::control`]) and for the raw launch connection, which switches to topic frames on
-//! other channels after the built-in handshake (note 11 sections 19, 35).
-//!
-//! Status: layout [V] by size agreement with the captured frames and by a live pairing run
-//! against a headset (TLS pairing path); the raw launch path is unverified on hardware.
+//! other channels after the built-in handshake (`docs/protocol/04-control-messages.md` §7).
 
 use crate::ProtoError;
 use crate::control::{MessageType, wrapped_len};
@@ -117,7 +114,7 @@ mod tests {
 
     #[test]
     fn round_trips_and_matches_documented_prefixes() {
-        // 224-byte InviteOk body: header words 0x3b, wrapper 0x000e8c82 (note 11 section 14).
+        // 224-byte InviteOk body: header words 0x3b, wrapper 0x000e8c82 (§5.2).
         let m = Builtin::new(0, MessageType::InviteOk, vec![0; 224]);
         let bytes = m.encode().unwrap();
         assert_eq!(&bytes[..4], &[0x10, 0x01, 0x3b, 0x00]);

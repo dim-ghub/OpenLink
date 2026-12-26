@@ -5,7 +5,7 @@
 // picture; keyframes carry VPS, SPS and PPS (docs/driver-link.md).
 //
 // AMD and Intel GPUs expose VA-API encoding; NVIDIA's VA-API driver decodes only.
-// Status: see docs/linux-driver.md (checked by tests/vaapi_encoder_probe.cpp on one AMD GPU).
+// tests/vaapi_encoder_probe.cpp encodes a test stream for checking with ffmpeg.
 #pragma once
 
 #include <cstdint>
@@ -17,7 +17,7 @@
 #include "linux/hevc_headers.h"
 #include "video/encoder_params.h"
 
-namespace ulnk::linux_vr {
+namespace openlink::linux_vr {
 
 // One eye's source: an image and the part of it holding the picture (normalized 0..1).
 struct EyeSource {
@@ -52,4 +52,4 @@ private:
     std::string name_;
 };
 
-}  // namespace ulnk::linux_vr
+}  // namespace openlink::linux_vr

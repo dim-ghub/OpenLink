@@ -3,8 +3,6 @@
 //! A virtual sink and a virtual source are created through `pactl` (PulseAudio or
 //! pipewire-pulse) and made the defaults while a headset is connected. A helper process restores
 //! the previous default devices when its standard input closes.
-//!
-//! Status: not yet tested on hardware.
 
 use std::io::{BufRead as _, BufReader};
 use std::process::{Child, Command, Stdio};
@@ -135,7 +133,7 @@ pub struct AudioSetup {
 }
 
 impl AudioSetup {
-    /// Opens the devices. Nothing is made the default yet; see [`Self::connected`].
+    /// Opens the devices without making them the defaults; see [`Self::connected`].
     pub fn start(options: Options) -> Result<Self, String> {
         let microphone = options.microphone;
         let devices = Held::start(sh(linux_devices_script()))

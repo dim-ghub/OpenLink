@@ -1,7 +1,7 @@
 //! Repeated connection attempts with bounded backoff, cancellation and exhaustion.
 //!
 //! Pure policy: the caller supplies the attempt, the wait (which can report cancellation) and a
-//! message sink, so tests run with fakes and no clock. Status: unit-tested only.
+//! message sink, so tests run with fakes and no clock.
 
 /// How one attempt ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
