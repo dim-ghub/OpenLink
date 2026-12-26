@@ -5,7 +5,7 @@
 //! trips (an Echo queues behind the video on the same connection, so a round trip well above the
 //! lowest one seen is the queue in front of it) and blocked writes. Either cuts the share of the
 //! requested bit rate the driver may use, quickly; it climbs back slowly while things are calm.
-//! Pure: time is passed in. Verification: unit tests only; not yet seen on a headset.
+//! Pure: time is passed in.
 
 /// Lowest share of the requested bit rate, in percent.
 const MIN_PERCENT: f32 = 20.0;

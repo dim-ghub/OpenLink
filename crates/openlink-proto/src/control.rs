@@ -1,11 +1,11 @@
 //! The 16-byte prefix in front of each pairing/control Cap'n Proto message:
-//! `[outer 8B][wrapper 8B][capnp single segment]` (protocol note 11, section 10.2).
+//! `[outer 8B][wrapper 8B][capnp single segment]` (`docs/protocol/04-control-messages.md` §1, §2).
 //!
-//! Outer: `u16le field0 | u16le field1 | u32le seq`. The headset sent `0x0110`
-//! and `0x0115`; their meaning is unverified, so they are preserved verbatim
-//! and a server mirrors what it saw. Wrapper: `word0 = (len << 12) | 0xc80 | type`
-//! with `len = 8 + capnp.len()`, `word1 = 1`. Status: layout verified on the
-//! prototype; only the message types listed in note 11 are named.
+//! Outer: `u16le field0 | u16le field1 | u32le seq`, where `field0` is the transport class and
+//! channel (`0x0110`: class `0x10`, channel 1) and `field1` the payload length in 4-byte words
+//! (see [`frame_words`]). Wrapper:
+//! `word0 = (len << 12) | 0xc80 | type` with `len = 8 + capnp.len()`, `word1 = 1`. Only the
+//! documented message types are named.
 
 use crate::ProtoError;
 
@@ -13,7 +13,7 @@ pub const PREFIX_LEN: usize = 16;
 const WRAPPER_FLAGS: u32 = 0xc80;
 /// Wrapper length (wrapper + capnp bytes): bits 12.. of word0 with the low two bits of that
 /// field masked off. The headset sets those two bits as flags (seen on `InviteAck`:
-/// `0x0008ac83`, 136 bytes, not 138); the prototype notes say `(word0 >> 12) & 0xffffc`.
+/// `0x0008ac83` is 136 bytes, not 138).
 pub(crate) fn wrapped_len(word0: u32) -> usize {
     ((word0 >> 12) & 0xf_fffc) as usize
 }
@@ -22,8 +22,7 @@ const MAX_WRAPPED_LEN: usize = 0xf_ffff; // 20 bits above the 12-bit flag/type f
 
 /// The frame header word count for a control message with `capnp_len` body bytes. The header's
 /// second u16 is the transport payload length in 4-byte words (everything after the 4-byte
-/// frame header): `0x3b` for the 224-byte `InviteOk`, `0x0b` for `Pairing`. Earlier notes called
-/// it a per-type channel id; it is the same for every message of equal size. [V by sizes]
+/// frame header): `0x3b` for the 224-byte `InviteOk`, `0x0b` for `Pairing`. [V by sizes]
 pub fn frame_words(capnp_len: usize) -> u16 {
     ((PREFIX_LEN - 4 + capnp_len) / 4) as u16
 }
@@ -42,7 +41,7 @@ pub enum MessageType {
     CodeGeneration,
     CodeGenerationAck,
     ProcessRecovered,
-    /// A nibble not named in note 11 (including 0 = PairingAck), kept as-is.
+    /// An undocumented type nibble (including 0 = PairingAck), kept as-is.
     Other(u8),
 }
 
@@ -87,7 +86,7 @@ pub struct ControlMessage {
     pub field1: u16,
     pub seq: u32,
     pub message_type: MessageType,
-    /// Cap'n Proto segment bytes (parsed by a later milestone).
+    /// Cap'n Proto segment bytes, parsed by the caller.
     pub capnp: Vec<u8>,
 }
 

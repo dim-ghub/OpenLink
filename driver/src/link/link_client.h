@@ -2,7 +2,7 @@
 // Client side of the driver link (docs/driver-link.md): finds the server's per-user token
 // file, connects over loopback, keeps the latest Tracking snapshot and the server state, and
 // sends frames, stream config and haptics. All socket work happens on one background thread;
-// callers never block on the network. Not verified against a real server yet.
+// callers never block on the network.
 #include <atomic>
 #include <cstdint>
 #include <mutex>
@@ -11,7 +11,7 @@
 
 #include "link/link_codec.h"
 
-namespace ulnk::link {
+namespace openlink::link {
 
 struct LinkTarget {
     uint16_t port = 0;
@@ -89,4 +89,4 @@ int server_hint(const char* key);
 // this to stay idle, and not hijack SteamVR, when no OpenLink server is running.
 bool server_advertised();
 
-}  // namespace ulnk::link
+}  // namespace openlink::link

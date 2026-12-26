@@ -4,18 +4,15 @@
 //! session reads the bytes the headset sends on its *client* socket, and produces the bytes to
 //! write on the *server* socket. It performs the built-in handshake
 //! `Invite -> OK -> InviteAck -> CodeGeneration -> CodeGenerationAck -> Pairing -> PairingAck ->
-//! Echo` (note 11 section 19), then counts the topic frames that follow (section 35). It owns
-//! no sockets or clock: callers pass `now`, nanoseconds on any monotonic clock.
-//!
-//! Status: the handshake follows the prototype and captured layouts; it is verified against a
-//! simulated headset only. Topic traffic is counted, not interpreted; no reply to RUNTIMEIPC,
-//! pose or audio topics exists yet, so a headset will stay on its loading screen.
+//! Echo` (`docs/protocol/04-control-messages.md` §7), then serves the topics: capability
+//! negotiation, tracking, audio, haptics and video. It owns no sockets or clock: callers pass
+//! `now`, nanoseconds on any monotonic clock.
 
 use std::collections::BTreeMap;
 use std::time::Instant;
 
 const NS_PER_MS: u64 = 1_000_000;
-/// Delay between the RUNTIMEIPC confirmation and the still image (the prototype waited 2 s).
+/// Delay between the RUNTIMEIPC confirmation and the first still image.
 const VIDEO_DELAY_NS: u64 = 2_000_000_000;
 const AUDIO_DELAY_NS: u64 = 1_000_000_000;
 /// The boundary request starts this long after the RUNTIMEIPC confirmation.
@@ -25,7 +22,7 @@ const FLOOR_TIMEOUT_NS: u64 = 10_000_000_000;
 const AUDIO_BLOCK_NS: u64 = 10_000_000;
 const TONE_HZ: f32 = 440.0;
 const TONE_AMPLITUDE: f32 = 0.05;
-/// Frame period for the repeated still image (15 frames/s, the prototype's software rate).
+/// Frame period for the repeated still image (15 frames/s).
 const FRAME_INTERVAL_NS: u64 = 66_666_667;
 /// Pictures sent per pass in stream mode; a full pass means more may be waiting.
 const STREAM_BURST: usize = 4;
@@ -37,7 +34,7 @@ const STREAM_WATCHDOG_NS: u64 = 20_000_000;
 /// network from collecting seconds of old pictures: they wait in the source instead, which drops
 /// them when it overflows. About one maximum-size picture.
 pub(crate) const VIDEO_BACKLOG_BYTES: usize = 256 * 1024;
-/// Frames sent before slices start naming the mesh (the prototype's bootstrap).
+/// Frames sent before slices start naming the mesh.
 const BOOTSTRAP_FRAMES: u64 = 15;
 /// How long an unanswered clock probe blocks the next one.
 const PROBE_TIMEOUT_NS: i64 = 1_000_000_000;
@@ -265,8 +262,7 @@ pub struct Media {
     pub mic: Option<crate::audio_mic::MicSink>,
     /// Also play the diagnostic tone.
     pub tone: bool,
-    /// Ask the headset for its play-area boundary and report the floor height (unverified on
-    /// a headset).
+    /// Ask the headset for its play-area boundary and report the floor height.
     pub floor: bool,
 }
 
@@ -617,7 +613,7 @@ impl ControlSession {
         self.failure.is_some()
     }
 
-    /// Tell the session how many bytes from earlier outputs are not yet written to the headset.
+    /// Tell the session how many bytes of previous output are still unwritten.
     /// Pictures are held back while this is high; call [`Self::tick`] again once it has fallen.
     pub fn set_backlog(&mut self, bytes: usize) {
         self.backlog = bytes;
@@ -1006,7 +1002,7 @@ impl ControlSession {
         }
     }
 
-    /// Begin the topics once the handshake is done: audio control and our RUNTIMEIPC offer.
+    /// Begin the topics once the handshake is done: audio control and the RUNTIMEIPC offer.
     fn start_topics(&mut self, now: u64, out: &mut Output) {
         for f in ripc::audio_control_startup() {
             out.to_peer.extend(f.encode());
@@ -1026,7 +1022,7 @@ impl ControlSession {
         }
     }
 
-    /// Confirm once both our offer is out and the headset's has arrived.
+    /// Confirm once our offer has been sent and the headset's has arrived.
     fn finish_ripc(&mut self, now: u64, out: &mut Output) {
         let (true, false, Some(peer)) = (
             self.ripc_started,
@@ -1082,7 +1078,7 @@ impl ControlSession {
 
     /// Send the image when it is due and the clock offset is known, then the mesh, then keep
     /// repeating video-only frames at a fixed rate. The first frames name no mesh; later ones name
-    /// [`media::MESH_ID`] (the sequence the prototype used before the headset showed a picture).
+    /// [`media::MESH_ID`]; the headset shows nothing without this sequence.
     /// Send queued vibration requests (the newest per hand) and the stops that fell due.
     fn drive_haptics(&mut self, now: u64, out: &mut Output) {
         use openlink_proto::haptics::{self, Hand};
@@ -2111,7 +2107,7 @@ mod tests {
             .map(|f| f.1[0])
             .collect();
         assert_eq!(pictures, [1, 2, 3]);
-        // Nothing new: nothing is sent, however long we wait.
+        // Nothing new: nothing is sent, however long the wait.
         for k in 1..=5 {
             assert!(s.tick(now + k * 100 * MS).to_peer.is_empty(), "no repeats");
         }

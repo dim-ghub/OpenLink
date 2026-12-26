@@ -1,6 +1,6 @@
 //! UDP multicast plumbing for the discovery responder.
 //!
-//! Socket setup follows note 01: bind `0.0.0.0:5353` with address reuse (other
+//! Socket setup: bind `0.0.0.0:5353` with address reuse (other
 //! system services already hold the port), join `224.0.0.251` on the chosen
 //! interface address, TTL 1, multicast loopback off. The serve loop is generic
 //! over [`Datagrams`] so it is tested with a fake; the real socket needs a LAN
@@ -61,7 +61,7 @@ impl Datagrams for MulticastSocket {
             {
                 Ok(None)
             }
-            // Windows reports ICMP errors from earlier sends as a reset on UDP sockets.
+            // Some platforms report ICMP errors from previous sends as a reset on UDP sockets.
             Err(e) if e.kind() == io::ErrorKind::ConnectionReset => Ok(None),
             Err(e) => Err(e),
         }

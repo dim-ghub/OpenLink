@@ -1,9 +1,7 @@
-//! OpenLink server: command-line front end.
+//! OpenLink server: the `openlink` command and the session code behind it.
 //!
-//! Milestone 1 provides the CLI skeleton and the protocol foundation
-//! (`openlink-proto`). Commands whose backing feature does not exist yet fail
-//! with an explicit "not implemented" error and a distinct exit code; they
-//! never print success.
+//! Commands without a backing feature fail with an explicit "not implemented"
+//! error and a distinct exit code; they never report success.
 
 #[cfg(not(target_os = "linux"))]
 compile_error!("OpenLink currently supports Linux only.");

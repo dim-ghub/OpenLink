@@ -12,7 +12,8 @@ pub const APPLICATION_DATA: u8 = 23;
 
 /// Largest plaintext fragment per record (RFC 5246).
 pub const MAX_PLAINTEXT: usize = 1 << 14;
-/// Largest accepted record body: plaintext + explicit nonce + tag + slack for compression/padding fields.
+/// Largest accepted record body: plaintext + explicit nonce + tag + slack for compression/padding
+/// fields.
 const MAX_BODY: usize = MAX_PLAINTEXT + 2048;
 const HEADER: usize = 5;
 

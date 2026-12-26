@@ -4,14 +4,13 @@
 // pictures get close to the limit and climbs back once they have been comfortably small for a
 // while, so one busy scene does not cost quality for the rest of the session.
 //
-// The bit rate is the knob because it can be changed between pictures; the NVIDIA encoder ignores
-// a quantiser floor changed mid-stream (measured with tests/encoder_probe.cpp).
+// The bit rate is the knob because it can be changed between pictures, unlike a quantiser floor.
 // Pure logic, no clock: time is counted in pictures. Tested by tests/rate_control_test.cpp.
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
 
-namespace ulnk::video {
+namespace openlink::video {
 
 // Largest picture that is sent: under the 262,140-byte frame payload limit with room to spare.
 constexpr size_t kMaxPicture = 255000;
@@ -102,4 +101,4 @@ private:
     uint32_t calm_ = 0, hold_ = 72, since_drop_ = 0;
 };
 
-}  // namespace ulnk::video
+}  // namespace openlink::video

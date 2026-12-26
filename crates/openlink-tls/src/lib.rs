@@ -2,12 +2,12 @@
 //!
 //! The headset speaks `TLS_RSA_WITH_AES_256_GCM_SHA384` with extended master
 //! secret and a client certificate, split across two TCP sockets: it sends its
-//! flight on one socket and expects the server's flight on the other (protocol
-//! note 08). Standard TLS libraries cannot do that, so this crate implements
-//! just that one suite as a pure state machine: feed it the bytes read from the
-//! client socket, send the bytes it returns on the server socket. It never
-//! touches sockets, clocks or files, and its only entropy is injected through
-//! [`Randomness`].
+//! flight on one socket and expects the server's flight on the other
+//! (`docs/protocol/03-split-tls.md`). Standard TLS libraries cannot
+//! do that, so this crate implements just that one suite as a pure state
+//! machine: feed it the bytes read from the client socket, send the bytes it
+//! returns on the server socket. It never touches sockets, clocks or files, and
+//! its only entropy is injected through [`Randomness`].
 //!
 //! Security notes: a handshake without extended master secret is refused; RSA
 //! premaster decryption uses the `rsa` crate's blinded, implicit-rejection
@@ -16,8 +16,8 @@
 //! use) but its CertificateVerify signature is checked, and its SHA-256
 //! fingerprint is reported for the caller's trust decision.
 //!
-//! Status: verified against OpenSSL's `s_client` in `tests/openssl_interop.rs`
-//! (when OpenSSL is installed). Not yet verified against a headset.
+//! Tested against OpenSSL's `s_client` in `tests/openssl_interop.rs` (when
+//! OpenSSL is installed).
 
 mod cert;
 mod handshake;

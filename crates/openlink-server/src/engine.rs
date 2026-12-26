@@ -1,9 +1,6 @@
-//! The server as a library for a front end (the desktop app): the same pairing and streaming
+//! The server as a library for a front end (`openlink service`): the same pairing and streaming
 //! code as `openlink pair` and `openlink run`, started on a thread, with structured events instead of
 //! console text and cancel/confirm calls instead of Ctrl-C and stdin.
-//!
-//! Verification: the event plumbing is unit tested with a fake observer; the flows underneath are
-//! the ones the CLI uses (see `pair_cmd`).
 
 use std::io::Write;
 use std::sync::mpsc::{self, Sender};

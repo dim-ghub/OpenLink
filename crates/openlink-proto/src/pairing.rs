@@ -1,12 +1,6 @@
-//! Typed views over the pairing messages (protocol note 11, sections 4, 10, 15,
-//! 24, 25, 32). Only fields whose offsets the notes establish are exposed;
-//! everything else stays opaque. Each item says whether its layout is verified
-//! ([V], seen in live captures or disassembly) or inferred ([I]).
-//!
-//! `InviteOk` is intentionally absent: the notes show it can only be reproduced
-//! from a captured template (data15/ptr4 with undecoded config words), which
-//! this repository must not carry. Building it needs a later, separately
-//! reviewed milestone.
+//! Typed views over the pairing messages (`docs/protocol/04-control-messages.md` §5). Only fields
+//! with established offsets are exposed; everything else stays opaque. Each item marks its layout
+//! as verified ([V]: confirmed on the wire or in the headset's code) or inferred ([I]).
 
 use sha2::{Digest, Sha256};
 
@@ -68,12 +62,10 @@ impl InviteAck {
     }
 }
 
-/// Values in `InviteOk` pointer 1 (`List(UInt16)`). Observed unchanged in one official PC
-/// message; their meaning is unknown, so they are sent as observed. [I]
+/// Values in `InviteOk` pointer 1 (`List(UInt16)`). Meaning unknown; sent as observed. [I]
 pub const INVITE_OK_PROFILE: [u16; 5] = [1, 3, 2, 4, 8];
 
-/// The one `u32` in `InviteOk` pointer 2's one-word struct. Observed in one official message;
-/// meaning unknown, sent as observed. [I]
+/// The `u32` in `InviteOk` pointer 2's one-word struct. Meaning unknown; sent as observed. [I]
 pub const INVITE_OK_FLAGS: u32 = 0xffff_fffe;
 
 /// Byte offset of `sessionId` in the `InviteOk` data section (data word 10).
@@ -81,16 +73,11 @@ const INVITE_OK_SESSION_ID_OFFSET: usize = 80;
 
 /// PC -> Quest `InviteOk`: root data15/ptr4, 224 bytes with the segment table (240 framed).
 ///
-/// Layout, decoded from one official message and written here without any captured bytes:
-/// u16 `sessionType` @0 and u64 `sessionId` @80 in the data words (all other data words are
-/// zero); ptr0 = 32-byte `Data` holding the SHA-256 commitment to the server value that
-/// `CodeGeneration` later reveals ([V], section 33: the headset rejects a wrong one); ptr1 =
+/// Layout: u16 `sessionType` @0 and u64 `sessionId` @80 in the data words (all other data words
+/// are zero); ptr0 = 32-byte `Data` holding the SHA-256 commitment to the server value that
+/// `CodeGeneration` later reveals ([V], §6.3: the headset rejects a wrong one); ptr1 =
 /// `List(UInt16)` [`INVITE_OK_PROFILE`]; ptr2 = one-word struct [`INVITE_OK_FLAGS`]; ptr3 null.
-/// Objects are placed in the order the official message uses (list, data, struct).
-///
-/// Status: layout [V] by structure against that one message and by round-trip tests; whether
-/// a headset accepts these bytes is unverified here. The profile and flags constants may
-/// depend on the headset's `Invite`; that dependence has not been explored.
+/// Objects are placed in the official order (list, data, struct). Accepted by a Quest 3.
 pub fn build_invite_ok(session_type: u16, session_id: u64, commitment: &[u8; 32]) -> Vec<u8> {
     let mut b = Builder::new(15, 4);
     b.set_u16(0, session_type)
@@ -103,7 +90,7 @@ pub fn build_invite_ok(session_type: u16, session_id: u64, commitment: &[u8; 32]
 
 /// PC -> Quest `CodeGeneration` on the TLS pairing channel (root data2/ptr1, 104-byte body).
 /// [V]: ptr0 is the 64-byte server value. [I]: sessionType u16 @0 and sessionId u64 @8 in the
-/// data words, by analogy with `Bye`; confirm against a live run before relying on them.
+/// data words, by analogy with `Bye`.
 pub fn build_code_generation(
     session_type: u16,
     session_id: u64,
@@ -129,19 +116,17 @@ pub fn parse_code_generation_value(capnp: &[u8]) -> Result<[u8; VALUE_LEN], Prot
 }
 
 /// SHA-256 commitment to the server value that `InviteOk` carries and the headset
-/// checks when `CodeGeneration` arrives (note 11 section 33, [V]).
+/// checks when `CodeGeneration` arrives (§6.3, [V]).
 pub fn server_value_commitment(server_value: &[u8; VALUE_LEN]) -> [u8; 32] {
     Sha256::digest(server_value).into()
 }
 
-/// Value of the unexplained u16 at `Pairing` data byte 2 (observed, meaning unknown). [I]
+/// The u16 at `Pairing` data byte 2. Meaning unknown; sent as observed. [I]
 pub const PAIRING_MARKER: u16 = 1;
 
 /// PC -> Quest `Pairing` (root data2/ptr0, 48-byte framed). [V]: the u16 at data byte 4 is the
-/// launch listener port the headset connects to next (section 32). Session fields: [I] as above.
-/// The u16 at data byte 2 is `PAIRING_MARKER`: set to 1 in the one official message this layout
-/// was decoded from, meaning unknown. A first live run with it left at 0 was answered with an
-/// `InviteError` 5 ms after `Pairing`.
+/// launch listener port the headset connects to next (§5.5). Session fields: [I] as above. The
+/// u16 at data byte 2 must be [`PAIRING_MARKER`]; the headset answers 0 with `InviteError`.
 pub fn build_pairing(session_type: u16, session_id: u64, launch_port: u16) -> Vec<u8> {
     let mut b = Builder::new(2, 0);
     b.set_u16(0, session_type)
@@ -174,7 +159,7 @@ impl Bye {
 }
 
 /// `ProcessRecovered` (data1/ptr0). [V]: sessionId u64 @0. The headset expects this after
-/// `PairingAck` or it disconnects (note 11 section 15).
+/// `PairingAck` or it disconnects (§5).
 pub fn build_process_recovered(session_id: u64) -> Vec<u8> {
     let mut b = Builder::new(1, 0);
     b.set_u64(0, session_id);

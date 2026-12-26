@@ -13,9 +13,7 @@
 //! change, which is what rejects stale pictures.
 //!
 //! Every picture's journey is timed (driver durations plus this process's queue and write time)
-//! and summarised as p50/p95 for the console and the driver's performance panel.
-//!
-//! Status: unit-tested with a fake driver over loopback; never run with a real driver.
+//! and summarised as p50/p95 for the console.
 
 use crate::rate_governor::RateGovernor;
 use std::collections::VecDeque;
@@ -37,8 +35,8 @@ use crate::listener::NetEvent;
 /// Pictures buffered between the driver and the session before the stream is reset.
 const MAX_QUEUE: usize = 6;
 
-/// How often the driver's performance panel gets a latency summary, and the console a line.
-const PANEL_EVERY: Duration = Duration::from_secs(1);
+/// How often the driver gets a latency summary, and the console a line.
+const SUMMARY_EVERY: Duration = Duration::from_secs(1);
 const CONSOLE_EVERY: Duration = Duration::from_secs(10);
 
 /// How long to wait for a requested keyframe before asking again, and before telling the user.
@@ -92,7 +90,7 @@ impl KeyframeWatch {
 #[derive(Debug)]
 struct LatencyStats {
     tracker: Tracker,
-    last_panel: Instant,
+    last_summary: Instant,
     last_console: Instant,
 }
 
@@ -140,7 +138,7 @@ impl DriverFeed {
         let waker: Arc<Mutex<Option<Sender<NetEvent>>>> = Arc::new(Mutex::new(None));
         let latency = Arc::new(Mutex::new(LatencyStats {
             tracker: Tracker::default(),
-            last_panel: Instant::now(),
+            last_summary: Instant::now(),
             last_console: Instant::now(),
         }));
         let pump = {
@@ -335,8 +333,8 @@ impl DriverFeed {
         let now = Instant::now();
         let mut stats = lock(&self.latency);
         stats.tracker.record(t, now);
-        if now.duration_since(stats.last_panel) >= PANEL_EVERY {
-            stats.last_panel = now;
+        if now.duration_since(stats.last_summary) >= SUMMARY_EVERY {
+            stats.last_summary = now;
             if let Some(s) = stats.tracker.summary() {
                 self.link.send(Message::Latency(s.to_wire()));
             }

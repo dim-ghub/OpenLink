@@ -4,7 +4,7 @@
 
 #include "link/link_client.h"
 
-using namespace ulnk::link;
+using namespace openlink::link;
 
 static int failures = 0;
 #define CHECK(cond)                                                              \

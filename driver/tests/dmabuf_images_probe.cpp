@@ -5,7 +5,7 @@
 
 #include "linux/dmabuf_images.h"
 
-using namespace ulnk::linux_vr;
+using namespace openlink::linux_vr;
 
 int main() {
     DmabufAllocator alloc;

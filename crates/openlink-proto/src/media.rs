@@ -1,12 +1,9 @@
 //! Still-image video delivery on the `SLICE0` topic: media key, slice metadata record, HEVC
 //! Annex B splitting, and chunk sealing.
 //!
-//! Source: protocol notes 11 sections 30, 38 and 40 plus the prototype's behaviour, re-derived
-//! here field by field. Verification status: structure and round-trip tests, and a
-//! byte-identity comparison against the prototype's output run locally (not committed).
-//! Whether a headset displays what this builds is unverified until a hardware run. The names
-//! of the metadata fields are guesses from their values; the meanings of the constants (`18`,
-//! `68`, `25`, the `0`/`3`/`1` bytes) are unknown and sent as observed.
+//! Layouts: `docs/protocol/06-video.md`. The metadata field names are inferred from their values;
+//! the constants `18`, `68`, `25` and the `0`/`3`/`1` bytes have unknown meaning and are sent as
+//! observed.
 //!
 //! A frame is sent as up to four sealed chunks, each its own slice frame with consecutive
 //! sequence numbers (the same value for topic and crypto sequence): an 8-byte table record,
@@ -127,9 +124,8 @@ impl FrameInfo {
     pub const UNIT_FOV: [f32; 8] = [1.0; 8];
 
     /// The field of view SteamVR renders for (the driver reports the same numbers through
-    /// `GetProjectionRaw`): the tangents the prototype sent for SteamVR, a Quest 3 approximation
-    /// (about 110 by 96 degrees per eye). The headset shows a picture over the field of view named
-    /// here, so a smaller value leaves visible edges.
+    /// `GetProjectionRaw`), approximating a Quest 3 (about 110 by 96 degrees per eye). The headset
+    /// shows a picture over the field of view named here, so a smaller value leaves visible edges.
     /// These are the Quest 3 tangents (1.428148, 1.110613) times 1.15 of overscan, as the driver
     /// reports through `GetProjectionRaw`, so reprojection has picture beyond the display edges.
     pub const STEAMVR_FOV: [f32; 8] = [
@@ -285,7 +281,7 @@ pub fn display_to_centre_bias(x: f32, strength: f32) -> f32 {
 /// [`rectify_mesh_frames`] for a picture that gives its centre more pixels (see
 /// [`centre_bias_to_display`]; the SteamVR driver produces it with the same strength). A negative
 /// strength uses the inverse mapping in the mesh only: a way to test which way a headset reads the
-/// mesh. Unverified on a headset.
+/// mesh. Experimental.
 pub fn rectify_mesh_frames_warped(
     width: u32,
     height: u32,

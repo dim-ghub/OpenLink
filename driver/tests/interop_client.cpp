@@ -6,7 +6,7 @@
 
 #include "link/link_client.h"
 
-using namespace ulnk::link;
+using namespace openlink::link;
 
 template <class F>
 static bool wait_for(F&& pred, int ms) {

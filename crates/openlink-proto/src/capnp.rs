@@ -1,12 +1,12 @@
 //! Minimal, bounds-checked Cap'n Proto reader and builder for the single-segment
-//! messages used by the pairing channel (protocol note 11, section 3).
+//! messages used by the pairing channel (`docs/protocol/04-control-messages.md` §3).
 //!
 //! Scope is deliberately small: one segment, struct pointers, and `List(UInt8)`.
 //! Far pointers, multi-segment messages, capabilities and other list kinds are
 //! rejected, never guessed at. Reads past the end of a struct's data section
 //! return zero, as Cap'n Proto specifies for older/shorter structs.
-//! The builder output is cross-checked in tests against hand-derived bytes of
-//! the standard encoding; it has not been fed to a headset yet.
+//! The builder output is checked in tests against hand-derived bytes of the
+//! standard encoding.
 
 use crate::ProtoError;
 

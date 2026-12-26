@@ -7,9 +7,7 @@
 //! class changes from `0x10` to `0x18`.
 //!
 //! The 12-byte AES-128-GCM nonce is `u32le crypto_sequence | 0x0a | 7 fixed bytes`
-//! with no associated data. Status: layout and nonce follow the prototype; the
-//! ciphertext path is covered by round-trip tests only. Cross-checking against
-//! a headset-accepted stream still needs real hardware.
+//! with no associated data.
 
 use aes_gcm::aead::{AeadInOut, KeyInit};
 use aes_gcm::{Aes128Gcm, Nonce, Tag};

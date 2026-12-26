@@ -1,11 +1,8 @@
 //! Startup of the RUNTIMEIPC and AUDIOCONTROL topics on the raw streaming connection.
 //!
-//! Source: protocol notes 11 sections 36-40 (decoded from official captures and the headset
-//! APK, then re-derived here field by field; no captured bytes are stored). Verification
-//! status: round-trip and structure tests only. Whether a headset accepts this exchange is
-//! unverified until a hardware run; the meaning of the negotiation words (the capability ids
-//! `1` and `2`, the fixed `[0, 1, 8, size]` offer) and of the AUDIOCONTROL startup payloads is
-//! unknown, and they are sent as observed.
+//! Layouts: `docs/protocol/05-streaming-session.md`. The meaning of the negotiation words
+//! (capability ids `1` and `2`, the fixed `[0, 1, 8, size]` offer) and of the AUDIOCONTROL
+//! startup payloads is unknown; they are sent as observed.
 //!
 //! Each RUNTIMEIPC message travels as four frames on tag `0x1f`, each starting with a
 //! per-topic little-endian sequence number: an announcement (`class 0x10`), an offer carrying
@@ -122,7 +119,7 @@ impl Capabilities {
 }
 
 /// Capability ids both sides support. When both sides report the same endpoint identity (the
-/// same process), id 2 is dropped, as the prototype observed.
+/// same process), id 2 is dropped.
 pub fn negotiate(local: &Capabilities, peer: &Capabilities) -> Vec<u32> {
     let same = local.identity() == peer.identity();
     local

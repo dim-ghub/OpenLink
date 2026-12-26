@@ -4,8 +4,8 @@
 //! 65535 words (262,140 bytes). Callers that need larger access units must
 //! split them above this layer; the limit is enforced, never silently clipped.
 //!
-//! Status: layout verified against prototype captures. Frame class and channel
-//! semantics beyond what [`crate::slice`] documents are not interpreted here.
+//! Frame class and channel semantics beyond what [`crate::slice`] documents are
+//! not interpreted here.
 
 use crate::ProtoError;
 

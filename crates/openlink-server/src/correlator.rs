@@ -1,4 +1,5 @@
-//! Pairs the headset's two TCP connections into one session (protocol note 08).
+//! Pairs the headset's two TCP connections into one session
+//! (`docs/protocol/03-split-tls.md`).
 //!
 //! The headset opens two sockets back to back. On the *client* socket it sends
 //! its TLS flight first (first byte `0x16`, a handshake record); the *server*

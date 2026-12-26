@@ -1,4 +1,4 @@
-# OpenLink for Millennium (Linux)
+# OpenLink for Millennium
 
 A [Millennium](https://steambrew.app) plugin that starts the OpenLink server when Steam starts and stops it
 when Steam closes. It also adds an **OpenLink** panel to Steam for pairing a headset (with the code check)
@@ -56,7 +56,3 @@ Without the plugin, the same mode works from a terminal: run `openlink service`,
   service's own output.
 - If Steam is force-quit, the server keeps running. Stop it with `openlink ctl stop`, or leave it: the next
   Steam start uses it.
-- Linux only for now: on Windows, `openlink service` exits with "not implemented". The desktop app in `app/`
-  is the Windows route.
-- Tested on one Arch-based PC with Millennium 3.7 beta. The server started when Steam started and stopped
-  when Steam closed. The pairing panel has not yet been used with a headset.

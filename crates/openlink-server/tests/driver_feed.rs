@@ -284,7 +284,7 @@ fn a_queued_picture_wakes_the_session_loop_and_is_timed_end_to_end() {
         "the driver's 5 ms are part of the total"
     );
 
-    // The panel gets its summary within a second or so of timed pictures.
+    // The driver gets a latency summary within about a second of timed pictures.
     std::thread::sleep(Duration::from_millis(1_050));
     feed.on_notice(&Notice::PictureSent(t));
     driver.recv_until(|m| matches!(m, Message::Latency(l) if l.encode_p50_us == 3_000));

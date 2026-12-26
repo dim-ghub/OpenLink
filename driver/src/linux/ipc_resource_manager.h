@@ -5,8 +5,7 @@
 //
 // A direct-mode driver on Linux allocates its own DMA-BUF images, registers them here with
 // ImportDmabuf and returns the handles from CreateSwapTextureSet; the compositor renders into them.
-// Verified against SteamVR on Linux (one AMD GPU) by the display probe (driver/linux_probe); see
-// docs/linux-driver.md.
+// See docs/linux-driver.md.
 #pragma once
 
 #include <cstdint>
@@ -15,7 +14,7 @@
 
 #include "openvr_driver.h"
 
-namespace ulnk::linux_vr {
+namespace openlink::linux_vr {
 
 #pragma pack(push, 8)
 constexpr uint32_t kMaxDmabufPlanes = 4;
@@ -84,4 +83,4 @@ inline IPCResourceManager* ipc_resource_manager() {
     return err == vr::VRInitError_None ? static_cast<IPCResourceManager*>(p) : nullptr;
 }
 
-}  // namespace ulnk::linux_vr
+}  // namespace openlink::linux_vr

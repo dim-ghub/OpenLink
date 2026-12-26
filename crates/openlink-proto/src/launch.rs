@@ -1,12 +1,10 @@
-//! Messages of the raw launch connection that follows pairing (note 11 sections 17-20, 27, 34).
+//! Messages of the raw launch connection that follows pairing
+//! (`docs/protocol/04-control-messages.md` §7).
 //!
 //! After pairing the headset opens two plain TCP connections to the launch port it was given in
 //! `Pairing`. They carry the same built-in handshake as the TLS pairing channel, with its own
-//! layouts, then switch to topic frames on other channels.
-//!
-//! Status: layouts decoded from one official capture and rebuilt here field by field with no
-//! captured bytes. The raw `OK` is session-independent in the reference. Unverified on a
-//! headset; constants whose meaning is unknown are marked [I] and sent as observed.
+//! layouts, then switch to topic frames on other channels. Constants whose meaning is unknown
+//! are marked [I] and sent as observed.
 
 use crate::ProtoError;
 use crate::capnp::{Builder, Message};
@@ -20,10 +18,11 @@ pub const STREAM_OK_LIST_B: [u16; 2] = [0, 2];
 
 /// PC -> Quest raw `OK` (root data15/ptr4, 200 bytes with the segment table; 216 framed).
 ///
-/// Observed constants in the data words: u16@0 = 3, u16@2 = 1, u16@4 = 15, u16@6 = 1,
-/// u64@8 = 1, u64@16 = the display refresh rate in Hz (72 in two captures, 120 in a 120 Hz one), u64@24 = 1, u16@32 = 1, u16@34 = 2, u32@92 = 1; the rest is zero.
-/// ptr1 = `STREAM_OK_LIST_A`, ptr2 = the text `"TCP"`, ptr3 = `STREAM_OK_LIST_B`, ptr0 null.
-/// Objects are placed in the reference order (list A, list B, text). [I] for every value.
+/// Observed constants in the data words: u16@0 = 3, u16@2 = 1, u16@4 = 15, u16@6 = 1, u64@8 = 1,
+/// u64@16 = the display refresh rate in Hz, u64@24 = 1,
+/// u16@32 = 1, u16@34 = 2, u32@92 = 1; the rest is zero. ptr1 = `STREAM_OK_LIST_A`, ptr2 = the text
+/// `"TCP"`, ptr3 = `STREAM_OK_LIST_B`, ptr0 null. Objects are placed in the official order (list A,
+/// list B, text). [I] for every value.
 pub fn build_stream_ok(refresh_hz: u32) -> Vec<u8> {
     let mut b = Builder::new(15, 4);
     b.set_u16(0, 3)
@@ -42,8 +41,9 @@ pub fn build_stream_ok(refresh_hz: u32) -> Vec<u8> {
     b.finish()
 }
 
-/// PC -> Quest raw `CodeGeneration`: compact data2/ptr1 with the pointer null (40-byte body), unlike the TLS one.
-/// u16@0 session type and u64@8 session id, copied from the headset's `Invite`. [I]
+/// PC -> Quest raw `CodeGeneration`: compact data2/ptr1 with the pointer null (40-byte body),
+/// unlike the TLS one. u16@0 session type and u64@8 session id, copied from the headset's `Invite`.
+/// [I]
 pub fn build_stream_code_generation(session_type: u16, session_id: u64) -> Vec<u8> {
     let mut b = Builder::new(2, 1);
     b.set_u16(0, session_type).set_u64(8, session_id);

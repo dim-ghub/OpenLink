@@ -1,4 +1,4 @@
-//! Pairing state machine (protocol note 11 sections 10, 15, 25, 32, 33).
+//! Pairing state machine (`docs/protocol/04-control-messages.md` §5).
 //!
 //! Flow: `Invite -> InviteOk -> InviteAck -> CodeGeneration -> CodeGenerationAck
 //! -> Pairing -> PairingAck -> Connected (+ ProcessRecovered)`.
@@ -10,13 +10,9 @@
 //! cannot revive a finished session; the driver starts a fresh machine for a
 //! new attempt.
 //!
-//! Verified vs assumed: message order and field offsets come from note 11.
-//! **Gating (user-reported, not yet confirmed by a live run with correct bytes):** on the
-//! official Meta software the headset's confirm button appears only after the PC-side
-//! confirmation, so `Pairing` is withheld until the PC has `CodeGenerationAck` and the local
-//! user's confirmation. (Two earlier live `InviteError`s followed `Pairing` and were caused by a
-//! missing field in the message, not by this ordering; sending `Pairing` immediately made the
-//! headset show its confirm button without PC confirmation.)
+//! `Pairing` is withheld until the PC has received `CodeGenerationAck` and the local user has
+//! confirmed the code. Sending it earlier makes the headset offer its own confirm button before
+//! the PC user has compared the codes.
 
 use openlink_proto::ProtoError;
 use openlink_proto::control::MessageType;
@@ -83,7 +79,7 @@ pub enum Event {
 /// numbers and header word counts (`openlink_proto::control::frame_words`).
 #[derive(Debug, PartialEq, Eq)]
 pub enum Outgoing {
-    /// Needs the captured-template builder from a later milestone.
+    /// Built by `openlink_proto::pairing::build_invite_ok`.
     InviteOk {
         session_type: u16,
         session_id: u64,
@@ -118,14 +114,14 @@ pub enum Action {
 pub struct PairedOutcome {
     pub session_id: u64,
     pub client_fingerprint: [u8; 32],
-    /// `SHA512(clientValue XOR serverValue)` (note 11 section 5.4).
+    /// `SHA512(clientValue XOR serverValue)` (§6.4).
     pub streaming_secret: Secret64,
 }
 
 /// Why a pairing attempt ended without success.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Failure {
-    /// The headset's certificate differs from the one trusted earlier.
+    /// The headset's certificate differs from the trusted one.
     CertificateMismatch,
     Timeout(Stage),
     UserRejectedCode,
@@ -219,7 +215,7 @@ pub struct Config {
     pub server_fingerprint: [u8; 32],
     /// Fingerprint of the certificate the headset presented on the secure channel.
     pub client_fingerprint: [u8; 32],
-    /// Fingerprint trusted from an earlier pairing, if any.
+    /// Fingerprint trusted from a previous pairing, if any.
     pub trusted_fingerprint: Option<[u8; 32]>,
     /// Port the headset should connect to after pairing.
     pub launch_port: u16,

@@ -3,7 +3,7 @@
 //!
 //! The headset's *client* socket is the one that sends first (a built-in frame, first byte
 //! `0x10`); the silent one is where this side writes. One session at a time; further
-//! connections are closed. Verified with loopback sockets and a simulated headset only.
+//! connections are closed.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::{self, Write};
@@ -27,10 +27,9 @@ pub type TopicCounts = BTreeMap<(u8, u8), u64>;
 const NS_PER_MS: u64 = 1_000_000;
 const MAX_POLL: Duration = Duration::from_millis(250);
 const SUMMARY_EVERY_MS: u64 = 5_000;
-/// The most data the operating system may hold for the headset before a write blocks. Left to
-/// itself Windows buffers megabytes, which at video rates is hundreds of milliseconds of lag the
-/// moment the network is slower than the stream; a small buffer makes a slow network show up
-/// as a slow write instead, which the session can react to by dropping old pictures.
+/// The most data the kernel may hold for the headset before a write blocks. A large buffer adds
+/// hundreds of milliseconds of lag whenever the network is slower than the stream; a small one
+/// turns a slow network into a slow write, which the session handles by dropping old pictures.
 const SEND_BUFFER_BYTES: usize = 384 * 1024;
 /// A write that takes this long means the headset's socket was full.
 const WRITE_STALL: Duration = Duration::from_millis(60);

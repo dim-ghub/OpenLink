@@ -2,8 +2,8 @@
 //!
 //! This crate is pure and I/O-free: it parses and builds byte buffers and never
 //! touches sockets, clocks, files or logs. Everything here is deterministic and
-//! unit-testable without a headset. Each module documents which protocol note
-//! it follows and how well the behavior is verified.
+//! unit-testable without a headset. Each module names the protocol document it
+//! follows; layouts are marked verified ([V]) or inferred ([I]) where relevant.
 //!
 //! - [`transport`]: the 4-byte-word frame header and an incremental decoder.
 //! - [`slice`]: the encrypted video slice envelope (topic 10, "SLICE0").

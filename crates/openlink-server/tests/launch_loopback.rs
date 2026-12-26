@@ -1,5 +1,5 @@
 //! The raw launch connection over real loopback sockets, with a simulated headset.
-//! Deterministic and hardware-free; says nothing about what a real Quest accepts.
+//! Deterministic and hardware-free.
 
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};

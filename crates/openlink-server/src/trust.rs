@@ -239,7 +239,8 @@ impl FileStore {
         Self { path }
     }
 
-    /// Default location: `$XDG_STATE_HOME/openlink/<slot file>` or `$HOME/.local/state/openlink/<slot file>`.
+    /// Default location: `$XDG_STATE_HOME/openlink/<slot file>` or
+    /// `$HOME/.local/state/openlink/<slot file>`.
     pub fn default_path(slot: Slot) -> Option<PathBuf> {
         let base = std::env::var_os("XDG_STATE_HOME")
             .map(PathBuf::from)
@@ -284,7 +285,8 @@ impl RawStore for FileStore {
             .mode(0o700)
             .create(dir)
             .map_err(io)?;
-        // Write a sibling temp file with owner-only mode, then rename: never a partial or world-readable secret.
+        // Write a sibling temp file with owner-only mode, then rename: never a partial or
+        // world-readable secret.
         let tmp = self.path.with_extension("tmp");
         let mut f = std::fs::OpenOptions::new()
             .write(true)

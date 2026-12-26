@@ -5,10 +5,8 @@
 //! trust record, requires the headset's certificate to match it (a changed certificate is fatal,
 //! not retried), confirms the code on the PC side automatically because that certificate is
 //! already trusted, and repeats attempts under a bounded-backoff supervisor until interrupted.
-//! Each `run` attempt performs a fresh pairing handshake, which is all this server knows how to
-//! do: how a paired headset would reconnect without one is not established in the protocol notes.
-//!
-//! Verified end to end on one headset for `pair`; `run` is unverified on hardware.
+//! Each `run` attempt performs a fresh pairing handshake; reconnecting a paired headset without
+//! one is not supported.
 
 use std::io::{BufRead, Write};
 use std::net::{SocketAddr, TcpListener};
@@ -620,8 +618,8 @@ fn attempt(ctx: &Context, mode: Mode, out: &mut impl Write) -> Result<Attempt, S
             if let Some(a) = &ctx.audio {
                 lock_audio(a).disconnected();
             }
-            // Held open until the launch session ends: the headset closes its side as soon as
-            // ours does, and then no longer offers Launch.
+            // Held open until the launch session ends: if these close, the headset closes its
+            // side too and stops offering Launch.
             for s in &held {
                 let _ = s.shutdown(std::net::Shutdown::Both);
             }

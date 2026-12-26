@@ -8,10 +8,10 @@
 #include "link/link_codec.h"
 #include "openvr_driver.h"
 
-namespace ulnk::device {
+namespace openlink::device {
 
 // Rotate in the controller's local frame about X; never apply this to the HMD. The headset's
-// controller grip frame differs from OpenVR's, and the prototype found 45 degrees right.
+// controller grip frame is pitched 45 degrees relative to OpenVR's.
 inline vr::HmdQuaternion_t pitch_local(vr::HmdQuaternion_t q, double degrees) {
     const double half = degrees * 0.0087266462599716478846;
     const double s = std::sin(half), c = std::cos(half);
@@ -46,14 +46,13 @@ inline vr::DriverPose_t invalid_pose() {
     return out;
 }
 
-// Button mapping (docs/driver-link.md). Bits not listed are ignored. `meta` is not given to
-// SteamVR: the driver uses it to show or hide the performance panel.
+// Button mapping (docs/driver-link.md). Bits not listed are ignored. The Meta button is
+// recognised but not passed to SteamVR.
 struct HandMask {
     uint32_t first, second, stick, menu, system, meta;
 };
-// Left: X, Y, stick, and the menu (three-lines) button 0x40000000, read from a hardware run; it is
-// also the system button so SteamVR opens its dashboard. Right: A, B, stick, and the Meta button
-// 0x01000000 (seen toggling on hardware), which toggles the performance panel.
+// Left: X, Y, stick, and the menu button 0x40000000, which is also reported as the system button
+// so SteamVR opens its dashboard. Right: A, B, stick, and the Meta button 0x01000000.
 constexpr HandMask kLeftMask{0x100, 0x200, 0x400, 0x4000'0000, 0x4000'0000, 0};
 constexpr HandMask kRightMask{0x1, 0x2, 0x4, 0, 0, 0x0100'0000};
 
@@ -81,7 +80,7 @@ public:
     }
 
     // The pose SteamVR rendered with is not a published one: SteamVR extrapolates the published
-    // pose forward to the moment of display using the velocities we give it. This estimates that
+    // pose forward to the moment of display using the reported velocities. This estimates that
     // pose: the entry at or before `time_ns`, moved `lead_ns` ahead along the motion seen between
     // it and an entry 10 to 60 ms older, scaled by `gain` (the same gain the published velocities
     // use). Returns the entry unchanged when there is no usable older one.
@@ -159,7 +158,7 @@ private:
 //
 // SteamVR is given each headset sample unchanged (no velocity, no time offset), so the pose it
 // renders a picture with is one of those samples, moved into its standing universe by a fixed yaw
-// and translation (room setup plus our floor offset). The headset reprojects from the pose echoed
+// and translation (room setup plus the floor offset). The headset reprojects from the pose echoed
 // with the picture, so that must be the very same sample with its own timestamp: a neighbouring
 // sample, or the right one seen through a slightly wrong yaw, shows up as the world shaking.
 //
@@ -273,7 +272,7 @@ private:
         r[1][0] = n * (x * y + w * z), r[1][1] = 1 - n * (x * x + z * z), r[1][2] = n * (y * z - w * x);
         r[2][0] = n * (x * z - w * y), r[2][1] = n * (y * z + w * x), r[2][2] = 1 - n * (x * x + y * y);
     }
-    // Locks onto the fit of this picture that the most earlier pictures also contain.
+    // Picks the fit of this picture that agrees with the most previous pictures.
     bool vote(const Frame& now) {
         int best_votes = 0;
         double best_tilt = 1;
@@ -353,7 +352,7 @@ inline int64_t controller_age_ns(int64_t head_age_ns, const link::HeadEntry& hea
 // anchored at the newest one (the pose itself is never altered): one noisy sample moves the
 // estimate far less than differencing two. With fewer than three samples in the window, or
 // samples closer than 2 ms, it differences the last two. Identical for both hands.
-// Tested by tests/pose_math_test.cpp; not yet compared with the headset's own velocities on hardware.
+// Tested by tests/pose_math_test.cpp.
 class Motion {
 public:
     void reset() { count_ = 0; }
@@ -456,4 +455,4 @@ private:
 // Trigger click derived from the analogue value, with hysteresis so it does not chatter.
 inline bool trigger_click(bool was_down, float value) { return was_down ? value > 0.8f : value >= 0.9f; }
 
-}  // namespace ulnk::device
+}  // namespace openlink::device

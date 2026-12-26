@@ -1,14 +1,15 @@
 # Driver link: the local interface between the server and the SteamVR driver
 
-Status: **design, a tested codec** (`openlink-proto::driver_link`), the server-side listener and bridge (`openlink pair|run --driver-link`, `driver_link_io.rs`, `driver_feed.rs`), tested against a fake driver on loopback.
-The C++ client in `driver/` (`driver/src/link/`) speaks it and is tested against the real listener.
-No driver has run in SteamVR yet and it has never run against a headset. It is a private loopback
-protocol, unrelated to the headset's wire format.
+A private loopback protocol between the `openlink` server and the SteamVR driver, unrelated to the
+headset's wire format. The Rust codec is `openlink-proto::driver_link`, the server side is
+`driver_link_io.rs` and `driver_feed.rs` (enabled with `openlink pair|run --driver-link`), and the
+C++ side is `driver/src/link/`. Both codecs are tested against the golden vectors below, and the
+C++ client is tested against the Rust listener.
 
 ## Division of work
 
 - The **SteamVR driver** (C++, runs inside `vrserver`) owns everything that needs the GPU:
-  capturing the compositor's frames, encoding them to HEVC (NVENC, AMF, QuickSync or VA-API),
+  capturing the compositor's frames, encoding them to HEVC with VA-API,
   and the OpenVR device model (HMD, controllers, input components, haptics).
 - The **server** (safe Rust, `unsafe` is forbidden there) owns everything on the network:
   discovery, pairing, trust storage, the headset session, encryption, clocks, tracking decode.
@@ -26,9 +27,9 @@ port=<decimal>
 token=<32 hex characters>
 ```
 
-The directory is `OPENLINK_LINK_DIR` if set, else `%LOCALAPPDATA%\OpenLink` (Windows) or
-`$XDG_STATE_HOME/openlink`, else `~/.local/state/openlink` (Unix; not `$XDG_RUNTIME_DIR`, which SteamVR's container does not share). On Unix the directory is created `0700` and the file `0600`;
-on Windows the per-user directory's inherited ACL applies. The token is fresh per server run.
+The directory is `OPENLINK_LINK_DIR` if set, else `$XDG_STATE_HOME/openlink`, else
+`~/.local/state/openlink` (not `$XDG_RUNTIME_DIR`, which SteamVR's container does not share). The
+directory is created `0700` and the file `0600`. The token is fresh per server run.
 The driver reads the file, connects, and sends `Hello` with the token; a wrong token, a wrong
 version or a second driver gets `Reject` and a closed connection. The token is a credential: it is
 never logged.
@@ -60,7 +61,7 @@ metres, headset tracking space), `time_ns` (i64, headset clock). A **head entry*
 
 | type | name | body |
 |---|---|---|
-| `0x0001` | `Hello` | `"ULNK"`, version u16 (=1), reserved u16, token 16 bytes, driver pid u32 |
+| `0x0001` | `Hello` | `"OLNK"`, version u16 (=1), reserved u16, token 16 bytes, driver pid u32 |
 | `0x0010` | `StreamConfig` | width u32, height u32, fps×1000 u32, bitrate kb/s u32, codec u16 (=1 HEVC), reserved u16 |
 | `0x0011` | `Frame` | frame id u64, flags u32 (bit 0: keyframe, bit 1: timing present), head entry (render pose), timing (only with bit 1: copy, wait, encode, age; four u32 microseconds), data length u32, data |
 | `0x0012` | `Haptic` | device u8 (0 left, 1 right), 3 zero bytes, duration s f32, frequency Hz f32, amplitude f32 (0..1) |
@@ -130,7 +131,7 @@ and re-encode them byte for byte.
 
 ```
 Hello      token "0123456789abcdef", pid 0x0A0B0C0D
-2000000001000000554c4e4b01000000303132333435363738396162636465660d0c0b0a
+20000000010000004f4c4e4b01000000303132333435363738396162636465660d0c0b0a
 
 Welcome    session 0x0102030405060708
 1000000002000000010000000807060504030201
@@ -147,8 +148,10 @@ Frame      id 1, keyframe, no render pose, data aa bb
 
 ## Latency measurement
 
-The driver and the server do not share a clock, so only durations cross the link. Each `Frame` may carry four: `copy` (Present() entered to the copy into the driver's texture finished), `wait` (until the encoder started), `encode`, and `age` (Present() entered to just before the send). The server adds its own part (time in the queue, then sealing and writing to the headset socket, read when the write returns) and keeps the last 512 pictures. Percentiles go to the console every ten seconds (`info` level) and, once a second, to the driver as `Latency` for the performance panel. `total` is `age` plus the server part; the loopback hop between the two processes is not measured. It ends when the bytes are handed to the operating system, not when the headset shows the picture: headset decode and display time need the headset's own timestamps and are not measured.
+The driver and the server do not share a clock, so only durations cross the link. Each `Frame` may carry four: `copy` (0 on Linux, where the encoder reads the compositor's image directly), `wait` (until the encoder started), `encode`, and `age` (Present() entered to just before the send). The server adds its own part (time in the queue, then sealing and writing to the headset socket, read when the write returns) and keeps the last 512 pictures. Percentiles go to the console every ten seconds (`info` level) and, once a second, to the driver as `Latency`. `total` is `age` plus the server part; the loopback hop between the two processes is not measured. It ends when the bytes are handed to the operating system, not when the headset shows the picture: headset decode and display time need the headset's own timestamps and are not measured.
 
-The head pose echoed with a picture is the one SteamVR rendered it with. The virtual display is not told which, but SteamVR's frame timing list holds it: the entry that follows the newest one at Present() belongs to that picture (measured in real SteamVR with a test app that draws its head yaw into the picture while the head swings: 0.04 degrees median error, against 0.56 when the newest entry itself was used, a whole frame old). That entry appears about 10 ms after Present() at 72 Hz, usually while the picture is still being encoded, so the worker reads it just before sending. The driver then matches it to the headset sample it came from (RenderMatch).
+The head pose echoed with a picture is the one SteamVR rendered it with, as passed with the
+submitted layer. The driver matches it to the headset tracking sample it came from (`RenderMatch`
+in `driver/src/device/pose_math.h`), so the headset reprojects with a pose in its own clock.
 
 Stream settings ride in the link file: `openlink pair|run --driver-link` writes `fps=` (from `--refresh-hz`) and, when given, `bitrate_mbps=` (`--video-mbps`), `eye_width=` and `eye_height=` (`--eye-size WxH`); the driver reads them when SteamVR starts and they win over its SteamVR settings.

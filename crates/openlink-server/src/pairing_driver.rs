@@ -22,7 +22,8 @@ use crate::pairing_machine::{
     Action, Config, Event, Failure, Outgoing, PairedOutcome, PairingMachine, Secret64, Timeouts,
 };
 
-/// First field of the outer header, mirrored from what the headset sends (note 11 section 10.2).
+/// First field of the outer header, mirrored from what the headset sends
+/// (`docs/protocol/04-control-messages.md` §2).
 const OUTER_FIELD0: u16 = 0x0110;
 
 /// Builds the Cap'n Proto body of `InviteOk`. A trait so tests can inject faults.

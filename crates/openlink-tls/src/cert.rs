@@ -1,7 +1,7 @@
 //! Server identity generation: a self-signed X.509 **version 1** certificate,
 //! `CN=localhost`, serial 1, `sha256WithRSAEncryption`, RSA-2048, one year of
 //! validity, no extensions. That matches the official PC server's certificate
-//! shape (protocol note 08). The DER is assembled by hand because general X.509
+//! shape (`docs/protocol/02-pairing.md`). The DER is assembled by hand because general X.509
 //! builders emit version 3 with extensions.
 //!
 //! The private key is exported as PKCS#8 DER for the caller to keep in

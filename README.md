@@ -4,7 +4,7 @@
 
 OpenLink is an open source implementation of the PC side of Air Link, written in Rust with a C++ SteamVR
 driver. Your Quest connects to it through the headset's built-in Air Link menu, so there is nothing to
-install on the headset. Games run in SteamVR on your PC, on Linux or Windows.
+install on the headset. Games run in SteamVR on your Linux PC.
 
 > [!WARNING]
 > OpenLink is alpha software. It has been tested on few headsets and PCs, and things will break. Please
@@ -16,46 +16,40 @@ install on the headset. Games run in SteamVR on your PC, on Linux or Windows.
   would to Meta's software. No sideloaded app, no developer mode.
 - **SteamVR driver.** Headset, both controllers (buttons, sticks, triggers, touch) and the SteamVR
   dashboard.
-- **Hardware video encoding.** HEVC through VA-API on Linux and Media Foundation on Windows. The GPU copies
-  each picture directly; it never goes through system memory.
-- **Linux first-class.** Runs with SteamVR's Linux compositor (direct mode with DMA-BUF), keeps pairing
-  credentials in the Secret Service keyring, and can start with Steam through a
-  [Millennium](https://steambrew.app) plugin.
-- **Windows.** A desktop app with an installer, a setup wizard and a Steam library. Headset audio and
-  microphone are meant to appear as a USB audio device (via
-  [usbip-win2](https://github.com/vadimgrn/usbip-win2)); this works on Windows itself but has not yet
-  been tried with a headset.
+- **Hardware video encoding.** HEVC through VA-API. The compositor renders into DMA-BUF images that the
+  encoder reads directly; pictures never go through system memory.
+- **Fits into a Linux desktop.** Pairing credentials live in the Secret Service keyring, and a
+  [Millennium](https://steambrew.app) plugin starts OpenLink with Steam and handles pairing from the
+  Steam UI.
 - **Safe by default.** No `unsafe` Rust. The pairing code is never written to a log or a file. Credentials
   stay in your OS's secret storage. Logs go only to stderr.
 
 ## Status
 
-| | Linux | Windows |
-| --- | --- | --- |
-| Pairing | Works | Works |
-| Reconnecting after a drop | Untested | Untested |
-| Head and controller tracking | Works | Works |
-| Games in SteamVR | Driver works in SteamVR; not yet played with a headset | Played (Beat Saber) |
-| Video encoding | VA-API (tested on AMD) | Media Foundation (tested on NVIDIA) |
-| Haptics | Untested | Untested |
-| Headset audio and microphone | Not yet | Built; not yet tried with a headset |
-| Start with Steam | Millennium plugin | Desktop app |
+| Feature | Status |
+| --- | --- |
+| Pairing | Works |
+| Head and controller tracking | Works |
+| Video (test pattern from the server) | Works |
+| Games in SteamVR | Driver runs in SteamVR; not yet played with a headset |
+| Reconnecting after a drop | Untested |
+| Haptics | Untested |
+| Headset audio and microphone | Built; untested |
+| Start with Steam | Works (Millennium plugin) |
 
-Tested with the Quest 3. Other Quest models, GPUs and distributions are untested. Reports in either
-direction are welcome.
+Tested with a Quest 3 and an AMD GPU. Other Quest models, GPUs and distributions are untested. Reports
+in either direction are welcome.
+
+Windows and NVIDIA GPUs are not supported at the moment. NVIDIA's VA-API driver cannot encode.
 
 ## Requirements
 
 - A Meta Quest headset with Air Link, on the same network as the PC. Use 5 GHz or 6 GHz Wi-Fi; the PC is
   best on a wired connection.
 - Steam with SteamVR.
-- A GPU with a hardware HEVC encoder:
-  - Linux: VA-API (Mesa on AMD or Intel).
-  - Windows: Media Foundation (NVIDIA, AMD or Intel drivers).
+- A GPU with VA-API HEVC encoding (Mesa on AMD or Intel).
 
 ## Install
-
-### Linux
 
 There are no packages yet, so build from source.
 
@@ -84,12 +78,6 @@ There are no packages yet, so build from source.
 
 4. **Optional: start with Steam.** See [`millennium-plugin/`](millennium-plugin/README.md).
 
-### Windows
-
-Build the desktop app and its installer with `scripts/build-app.ps1`; see [`driver/README.md`](driver/README.md)
-for the driver on its own. The installer registers the driver, adds a firewall rule and guides you
-through the optional audio driver.
-
 ## Usage
 
 **Pair once.** Run the following, then on the Quest open Quick Settings › Quest Link, turn on Air Link and
@@ -116,7 +104,6 @@ Other useful commands:
 | --- | --- |
 | `openlink status` | Show the paired headset |
 | `openlink forget` | Remove the pairing and its credentials |
-| `openlink doctor` | Check this PC for everything OpenLink needs (changes nothing) |
 | `openlink service` / `openlink ctl` | Background mode for front ends such as the Steam plugin |
 
 Common options for `pair` and `run`:
@@ -151,8 +138,7 @@ flowchart LR
 | `crates/openlink-tls` | The TLS 1.2 server used for pairing |
 | `crates/openlink-server` | The `openlink` program |
 | `driver/` | The SteamVR driver (C++) |
-| `app/` | The Windows desktop app (Tauri) |
-| `millennium-plugin/` | Steam integration for Linux |
+| `millennium-plugin/` | Steam integration (Millennium plugin) |
 | `docs/` | Protocol and design notes |
 
 ## Building and testing
@@ -178,7 +164,7 @@ requests.
 ## Credits
 
 OpenLink is a hard fork of [Unlink](https://github.com/unlink-org/Unlink) by unlink-org, which first did
-the protocol research and wrote the server and Windows driver. It is still under the MIT license.
+the protocol research and wrote the original server and driver. It is still under the MIT license.
 
 ## License and disclaimer
 

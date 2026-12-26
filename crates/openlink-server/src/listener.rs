@@ -6,8 +6,8 @@
 //! [`crate::pairing_driver`]; this module only moves bytes and time. Only one
 //! pairing runs at a time: extra connections are closed immediately.
 //!
-//! Verified with loopback sockets and a real OpenSSL client behind a split
-//! relay (`tests/split_relay.rs`); not yet with a headset.
+//! Tested with loopback sockets and an OpenSSL client behind a split relay
+//! (`tests/split_relay.rs`).
 
 use std::collections::HashMap;
 use std::io::{self, Read, Write};
@@ -47,7 +47,7 @@ const MAX_POLL: Duration = Duration::from_millis(250);
 static NEXT_SOCKET_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// A socket id unique across every pairing and launch attempt in this process, so a late event
-/// from an earlier attempt's reader thread can never match a newer socket.
+/// from a previous attempt's reader thread can never match a newer socket.
 pub(crate) fn next_socket_id() -> u64 {
     NEXT_SOCKET_ID.fetch_add(1, Ordering::Relaxed)
 }
@@ -91,8 +91,8 @@ pub fn run_pairing<E: InviteOkEncoder>(
 }
 
 /// Like [`run_pairing`], but after a successful pairing the headset's sockets are returned still
-/// open. The official PC keeps the control session up after `ProcessRecovered`; closing it
-/// at once made the headset close its side and grey out Launch (hardware-observed). The caller
+/// open. The session must stay up after `ProcessRecovered`: if it closes, the headset closes its
+/// side and disables Launch. The caller
 /// must hold the sockets for as long as the session should look alive, and must not read them.
 pub fn run_pairing_held<E: InviteOkEncoder>(
     listener: TcpListener,
@@ -300,9 +300,8 @@ fn start_session<E: InviteOkEncoder>(
     });
 }
 
-/// Accept connections on a background thread until `stop` is set. Sockets are switched back to
-/// blocking mode: some platforms (Windows) hand back sockets that inherit the listener's
-/// non-blocking mode.
+/// Accept connections on a background thread until `stop` is set. Accepted sockets are set to
+/// blocking mode explicitly rather than relying on the platform's default.
 pub(crate) fn spawn_acceptor(
     listener: TcpListener,
     tx: Sender<NetEvent>,

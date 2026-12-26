@@ -60,7 +60,7 @@ impl Randomness {
 pub struct Established {
     /// DER of the certificate the headset presented.
     pub client_certificate_der: Vec<u8>,
-    /// SHA-256 of that DER (protocol note 11 section 5.1).
+    /// SHA-256 of that DER (`docs/protocol/04-control-messages.md` §6.1).
     pub client_fingerprint: [u8; 32],
 }
 

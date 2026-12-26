@@ -7,7 +7,7 @@
 
 #include "device/pose_math.h"
 
-using namespace ulnk::device;
+using namespace openlink::device;
 
 static int failures = 0;
 #define CHECK(cond)                                                              \
@@ -22,7 +22,7 @@ static bool near(double a, double b) { return std::fabs(a - b) < 1e-6; }
 
 int main() {
     // Wire order is x y z w; OpenVR wants w x y z.
-    ulnk::link::Pose p;
+    openlink::link::Pose p;
     p.orientation[0] = 0.1f;
     p.orientation[1] = 0.2f;
     p.orientation[2] = 0.3f;
@@ -125,10 +125,10 @@ int main() {
     }
     CHECK(kLeftMask.system != 0 && kRightMask.system == 0 && kRightMask.meta == 0x01000000 && kLeftMask.meta == 0);
     {
-        ulnk::device::HeadHistory h;
+        openlink::device::HeadHistory h;
         CHECK(!h.at(100).valid);
         for (int i = 0; i < 10; ++i) {
-            ulnk::link::HeadEntry e;
+            openlink::link::HeadEntry e;
             e.valid = true;
             e.pose.position[0] = float(i);
             h.push(int64_t(i) * 1000, e);
@@ -136,14 +136,14 @@ int main() {
         CHECK(h.at(9000).pose.position[0] == 9.f);   // newest
         CHECK(h.at(5500).pose.position[0] == 5.f);   // newest not after the time
         CHECK(h.at(-10).pose.position[0] == 0.f);    // all newer: the oldest
-        for (int i = 10; i < 2000; ++i) h.push(int64_t(i) * 1000, ulnk::link::HeadEntry{});  // wraps
+        for (int i = 10; i < 2000; ++i) h.push(int64_t(i) * 1000, openlink::link::HeadEntry{});  // wraps
         CHECK(h.at(1999000).pose.position[0] == 0.f);
     }
     {
         // Moving 1 m/s along x and turning 1 rad/s about y, sampled every 5 ms on a 1 kHz clock.
-        ulnk::device::HeadHistory h;
+        openlink::device::HeadHistory h;
         for (int i = 0; i <= 20; ++i) {
-            ulnk::link::HeadEntry e;
+            openlink::link::HeadEntry e;
             e.valid = true;
             const double t = i * 0.005;
             e.pose.time_ns = int64_t(i) * 5'000'000;
@@ -157,8 +157,8 @@ int main() {
         CHECK(std::fabs(p.pose.orientation[1] - float(std::sin(0.06))) < 1e-3f);  // 0.1 rad + 0.02 rad, half-angle
         CHECK(std::fabs(p.pose.position[0] - h.predicted(100'000'000, 20'000'000, 0.5).pose.position[0] - 0.01f) < 1e-3f);
         CHECK(h.predicted(100'000'000, 0, 1.0).pose.position[0] == h.at(100'000'000).pose.position[0]);
-        ulnk::device::HeadHistory one;
-        ulnk::link::HeadEntry e;
+        openlink::device::HeadHistory one;
+        openlink::link::HeadEntry e;
         e.valid = true;
         one.push(1, e);
         CHECK(one.predicted(1, 20'000'000, 1.0).valid);  // no older sample: unchanged
@@ -169,7 +169,7 @@ int main() {
     // and a render delay that varies from picture to picture. SteamVR is modelled as handing back
     // one published sample, turned and shifted into a standing universe.
     {
-        using ulnk::link::Pose;
+        using openlink::link::Pose;
         struct Case {
             const char* name;
             double motion;     // 1 is ordinary looking around
@@ -197,7 +197,7 @@ int main() {
                 const double yaw = amp * (0.7 * std::sin(1.9 * s) + 0.2 * std::sin(5.3 * s)) + 0.0006 * noise(rng);
                 const double pitch = amp * 0.3 * std::sin(2.7 * s + 1) + 0.0006 * noise(rng);
                 const double cy = std::cos(yaw / 2), sy = std::sin(yaw / 2), cp = std::cos(pitch / 2), sp = std::sin(pitch / 2);
-                ulnk::link::HeadEntry head;
+                openlink::link::HeadEntry head;
                 head.valid = true;
                 Pose& p = head.pose;
                 p.orientation[0] = float(cy * sp), p.orientation[1] = float(sy * cp);
@@ -231,7 +231,7 @@ int main() {
                 m.m[0][3] = float(c * t.position[0] + sn * t.position[2] + shift[0]);
                 m.m[1][3] = float(t.position[1] + shift[1]);
                 m.m[2][3] = float(-sn * t.position[0] + c * t.position[2] + shift[2]);
-                ulnk::link::HeadEntry out;
+                openlink::link::HeadEntry out;
                 const auto result = match.match(history, m, now, now - 17'888'000, out);
                 ++frames;
                 if (result == RenderMatch::Result::kExact) {
@@ -253,24 +253,24 @@ int main() {
         RenderMatch match;
         vr::HmdMatrix34_t m{};
         m.m[0][0] = m.m[1][1] = m.m[2][2] = 1;
-        ulnk::link::HeadEntry out;
+        openlink::link::HeadEntry out;
         CHECK(match.match(empty, m, 1'000'000'000, 990'000'000, out) == RenderMatch::Result::kNone);
         CHECK(!match.known());
     }
 
     {
-        ulnk::link::HeadEntry head;
+        openlink::link::HeadEntry head;
         head.valid = true;
         head.pose.time_ns = 100'000'000;
-        ulnk::link::ControllerEntry c;
+        openlink::link::ControllerEntry c;
         c.pose_valid = true;
         c.pose.time_ns = 96'000'000;
-        CHECK(ulnk::device::controller_age_ns(5'000'000, head, c) == 9'000'000);
+        CHECK(openlink::device::controller_age_ns(5'000'000, head, c) == 9'000'000);
         c.pose_valid = false;
-        CHECK(ulnk::device::controller_age_ns(5'000'000, head, c) == 5'000'000);
+        CHECK(openlink::device::controller_age_ns(5'000'000, head, c) == 5'000'000);
         c.pose_valid = true;
         c.pose.time_ns = -900'000'000;
-        CHECK(ulnk::device::controller_age_ns(0, head, c) == 100'000'000);
+        CHECK(openlink::device::controller_age_ns(0, head, c) == 100'000'000);
     }
 
     return failures == 0 ? 0 : 1;

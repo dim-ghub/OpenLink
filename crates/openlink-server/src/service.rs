@@ -11,8 +11,7 @@
 //! then serve it), `confirm` / `reject` (the codes match / do not), `cancel` (stop pairing, go back
 //! to serving the stored pairing), `stop` (end the service).
 //!
-//! Verification: the state model and the request handling are unit tested; the socket loop was run
-//! by hand on Linux. Unix only for now (Windows has the desktop app).
+//! The state model and request handling are unit tested.
 
 use std::io::Write;
 use std::sync::{Arc, Mutex, MutexGuard};
