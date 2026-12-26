@@ -277,6 +277,15 @@ void DmabufAllocator::destroy(DmabufImage& image) {
 }
 
 bool DmabufAllocator::read_back(const DmabufImage& image, std::vector<uint8_t>& rgba) {
+    return transfer(image, rgba, false);
+}
+
+bool DmabufAllocator::upload(const DmabufImage& image, const std::vector<uint8_t>& rgba) {
+    std::vector<uint8_t> copy = rgba;
+    return transfer(image, copy, true);
+}
+
+bool DmabufAllocator::transfer(const DmabufImage& image, std::vector<uint8_t>& rgba, bool up) {
     const VkDeviceSize size = VkDeviceSize(image.width) * image.height * 4;
     VkBuffer buffer = VK_NULL_HANDLE;
     VkDeviceMemory memory = VK_NULL_HANDLE;
@@ -284,9 +293,10 @@ bool DmabufAllocator::read_back(const DmabufImage& image, std::vector<uint8_t>& 
     VkFence fence = VK_NULL_HANDLE;
     bool ok = false;
 
+    if (up && rgba.size() < size) return false;
     VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bci.size = size;
-    bci.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    bci.usage = up ? VK_BUFFER_USAGE_TRANSFER_SRC_BIT : VK_BUFFER_USAGE_TRANSFER_DST_BIT;
     if (vkCreateBuffer(device_, &bci, nullptr, &buffer) == VK_SUCCESS) {
         VkMemoryRequirements req;
         vkGetBufferMemoryRequirements(device_, buffer, &req);
@@ -306,12 +316,24 @@ bool DmabufAllocator::read_back(const DmabufImage& image, std::vector<uint8_t>& 
             VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
             begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
             vkBeginCommandBuffer(cmd, &begin);
-            // Acquire from the compositor (foreign queue), copy, release back unchanged.
+            void* staging = nullptr;
+            if (up) {
+                if (vkMapMemory(device_, memory, 0, size, 0, &staging) != VK_SUCCESS) staging = nullptr;
+                if (staging) {
+                    std::memcpy(staging, rgba.data(), size_t(size));
+                    vkUnmapMemory(device_, memory);
+                }
+            }
+            // Acquire from the compositor (foreign queue), copy, release back. An upload discards
+            // the old contents (layout UNDEFINED).
+            const VkImageLayout copy_layout =
+                up ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            const VkAccessFlags copy_access = up ? VK_ACCESS_TRANSFER_WRITE_BIT : VK_ACCESS_TRANSFER_READ_BIT;
             VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
             b.srcAccessMask = 0;
-            b.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-            b.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
-            b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            b.dstAccessMask = copy_access;
+            b.oldLayout = up ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_GENERAL;
+            b.newLayout = copy_layout;
             b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_FOREIGN_EXT;
             b.dstQueueFamilyIndex = family_;
             b.image = image.image;
@@ -321,10 +343,13 @@ bool DmabufAllocator::read_back(const DmabufImage& image, std::vector<uint8_t>& 
             VkBufferImageCopy region{};
             region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
             region.imageExtent = {image.width, image.height, 1};
-            vkCmdCopyImageToBuffer(cmd, image.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, buffer, 1, &region);
-            b.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+            if (up)
+                vkCmdCopyBufferToImage(cmd, buffer, image.image, copy_layout, 1, &region);
+            else
+                vkCmdCopyImageToBuffer(cmd, image.image, copy_layout, buffer, 1, &region);
+            b.srcAccessMask = copy_access;
             b.dstAccessMask = 0;
-            b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+            b.oldLayout = copy_layout;
             b.newLayout = VK_IMAGE_LAYOUT_GENERAL;
             b.srcQueueFamilyIndex = family_;
             b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_FOREIGN_EXT;
@@ -335,7 +360,10 @@ bool DmabufAllocator::read_back(const DmabufImage& image, std::vector<uint8_t>& 
             si.commandBufferCount = 1;
             si.pCommandBuffers = &cmd;
             void* mapped = nullptr;
-            if (vkQueueSubmit(queue_, 1, &si, fence) == VK_SUCCESS &&
+            if (up && staging && vkQueueSubmit(queue_, 1, &si, fence) == VK_SUCCESS &&
+                vkWaitForFences(device_, 1, &fence, VK_TRUE, 2'000'000'000ULL) == VK_SUCCESS) {
+                ok = true;
+            } else if (!up && vkQueueSubmit(queue_, 1, &si, fence) == VK_SUCCESS &&
                 vkWaitForFences(device_, 1, &fence, VK_TRUE, 2'000'000'000ULL) == VK_SUCCESS &&
                 vkMapMemory(device_, memory, 0, size, 0, &mapped) == VK_SUCCESS) {
                 rgba.assign(static_cast<uint8_t*>(mapped), static_cast<uint8_t*>(mapped) + size);
@@ -348,7 +376,7 @@ bool DmabufAllocator::read_back(const DmabufImage& image, std::vector<uint8_t>& 
     if (cmd) vkFreeCommandBuffers(device_, pool_, 1, &cmd);
     if (buffer) vkDestroyBuffer(device_, buffer, nullptr);
     if (memory) vkFreeMemory(device_, memory, nullptr);
-    if (!ok) log("dmabuf: read back failed");
+    if (!ok) log(up ? "dmabuf: upload failed" : "dmabuf: read back failed");
     return ok;
 }
 

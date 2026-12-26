@@ -50,13 +50,27 @@ Details that cost time:
 - A driver crash puts it, and possibly other drivers loaded at the time, into SteamVR's safe mode
   (`blocked_by_safe_mode` in the driver's section of `steamvr.vrsettings`).
 
+## Encoder (VA-API, libva directly)
+
+`src/linux/vaapi_encoder.cpp` imports the eye images as VA surfaces (DRM PRIME 2 with the
+image's modifier), places both eyes side by side in one NV12 picture with the video processor
+(scaling and sRGB to BT.601 limited range in one pass), and encodes HEVC Main with
+application-packed VPS/SPS/PPS and slice headers (`src/linux/hevc_headers.cpp`, unit tested by
+`tests/hevc_headers_test.cpp`). Pictures are IDR (every picture when `intra_only`) or P pictures
+predicting from the previous one; rate control is VBR capped at the requested rate, because CBR
+on radeonsi pads every picture with filler data up to the budget. Before encoding it waits
+(at most 50 ms) on the image's implicit fence (`DMA_BUF_IOCTL_EXPORT_SYNC_FILE`).
+
+Measured with `tests/vaapi_encoder_probe.cpp` on one AMD RX 6700 XT (radeonsi, Mesa 26.3):
+two 1832x1920 linear images, a 3664x1920 picture, 120 pictures at 100 Mb/s. Both intra-only
+and IDR+P streams decode with ffmpeg with no errors, and decoded pictures show the expected
+content (eyes in the right halves, moving box at the expected position). Encode time per
+picture including the video processor: about 9.4 ms average, 16 to 22 ms worst. Not measured:
+tiled (non-linear) images, other GPUs (Intel), images rendered by the compositor, the headset.
+
 ## Not yet done
 
-- Synchronisation: the probe read a frame after `Present` without an explicit fence. The real
-  driver should take the image's implicit fence (`DMA_BUF_IOCTL_EXPORT_SYNC_FILE`) before
-  encoding.
-- Encoding: VA-API can import the same DMA-BUF (RGB to NV12 in the video processor, then HEVC);
-  not written. ffmpeg's libraries are not available inside the container, so either libva is used
-  directly or the encoder runs outside `vrserver`.
-- The real driver (`driver.cpp`) still builds only on Windows; its display and encoder parts need
-  Linux counterparts, and the token-file location needs a home-directory default on Linux.
+- The real driver (`driver.cpp`) still builds only on Windows; its display path needs a Linux
+  counterpart around the direct-mode component and this encoder, and the token-file location
+  needs a home-directory default on Linux (vrserver's `$XDG_RUNTIME_DIR` is private).
+- NVIDIA: its VA-API driver decodes only, so NVIDIA on Linux would need NVENC.
