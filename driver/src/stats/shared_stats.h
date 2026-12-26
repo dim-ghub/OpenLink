@@ -5,7 +5,7 @@
 
 namespace ulnk::stats {
 
-constexpr wchar_t kMappingName[] = L"Local\\UnlinkDriverStats";
+constexpr wchar_t kMappingName[] = L"Local\\OpenLinkDriverStats";
 constexpr uint32_t kMagic = 0x4b4e4c55;  // "ULNK"
 constexpr uint32_t kVersion = 2;
 constexpr int kHistory = 90;  // one sample per second, newest last

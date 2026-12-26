@@ -25,7 +25,7 @@ public:
 
     Shared* data() { return data_; }
 
-    // Starts unlink_overlay.exe from the folder `module` was loaded from. The process lives in a
+    // Starts openlink_overlay.exe from the folder `module` was loaded from. The process lives in a
     // job that dies with this one, so it never outlives SteamVR.
     void launch_overlay(HMODULE module) {
         if (!data_ || process_) return;
@@ -34,7 +34,7 @@ public:
         if (n == 0 || n >= MAX_PATH) return;
         std::wstring exe(path, n);
         exe.resize(exe.find_last_of(L'\\') + 1);
-        exe += L"unlink_overlay.exe";
+        exe += L"openlink_overlay.exe";
         if (GetFileAttributesW(exe.c_str()) == INVALID_FILE_ATTRIBUTES) return;
         job_ = CreateJobObjectW(nullptr, nullptr);
         if (job_) {

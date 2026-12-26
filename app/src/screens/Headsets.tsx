@@ -81,7 +81,7 @@ export function Headsets({ snapshot }: { snapshot: Snapshot }) {
                       ? "Choose a game from your library to start playing."
                       : listening
                         ? "Open Air Link on your Quest and choose this PC."
-                        : "Unlink is not waiting for the headset."}
+                        : "OpenLink is not waiting for the headset."}
                 </p>
               </div>
               <Button variant="secondary" onClick={() => navigate(`/forget/${h.id}`, { state: from })}>

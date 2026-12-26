@@ -1,4 +1,4 @@
-// unlink_overlay: draws the performance panel in VR while the driver's shared stats say to.
+// openlink_overlay: draws the performance panel in VR while the driver's shared stats say to.
 // Started and stopped by the driver. A SteamVR overlay application (openvr.h, client API).
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -75,7 +75,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     }
 
     vr::VROverlayHandle_t handle = vr::k_ulOverlayHandleInvalid;
-    if (vr::VROverlay()->CreateOverlay("unlink.performance", "Unlink performance", &handle) != vr::VROverlayError_None) {
+    if (vr::VROverlay()->CreateOverlay("openlink.performance", "OpenLink performance", &handle) != vr::VROverlayError_None) {
         vr::VR_Shutdown();
         return 1;
     }

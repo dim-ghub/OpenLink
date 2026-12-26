@@ -72,7 +72,7 @@ Notes from reading the Windows driver source of ALVR; none of its code is used h
 | Pose history for the render pose | not started |
 | Adaptive bitrate | not started |
 | Real floor and boundary | unknown whether the headset sends it |
-| Haptics to the headset | built (topic 0x07, `unlink-proto::haptics`): the server forwards the newest request per hand, then a stop after its duration. Unit tested; the prototype's 0.6 s, 120 Hz event made both controllers vibrate on one Quest 3, this code is not yet tried on a headset |
+| Haptics to the headset | built (topic 0x07, `openlink-proto::haptics`): the server forwards the newest request per hand, then a stop after its duration. Unit tested; the prototype's 0.6 s, 120 Hz event made both controllers vibrate on one Quest 3, this code is not yet tried on a headset |
 | PC audio to the headset | built behind `--audio` (Windows): a virtual USB headset, see Audio below. Verified against Windows without a headset; the headset side played a test beep on a Quest; the two have not been heard together yet |
 | Headset microphone to the PC | built behind `--audio` (Windows): the microphone endpoint of the same USB device. Verified against Windows with a test tone, not yet with a Quest |
 | USB cable link | not started; Air Link is the target for now |
@@ -85,7 +85,7 @@ Windows: a user-mode USB/IP server on 127.0.0.1 exposes one USB Audio Class 1.0 
 16-bit, stereo out and mono in), attached with [usbip-win2](https://github.com/vadimgrn/usbip-win2)
 while a headset is connected, so Windows loads its built-in `usbaudio.sys`. Use usbip-win2 0.9.8.0
 or newer: older releases can bluescreen with audio devices (upstream issue 181). Test it without a
-headset with `unlink usb-audio --tone`.
+headset with `openlink usb-audio --tone`.
 
 Verified on one Windows 11 PC with usbip-win2 0.9.8.1 (Secure Boot off): both endpoints appear,
 tones pass both ways, default devices are taken and restored, and killing the server removes the
@@ -104,7 +104,7 @@ pose using the render pose we send. Neither is something the driver adds.
 ## Refresh rate (120 Hz)
 
 The raw `OK` message carries the display refresh rate (see `docs/protocol/12-stream-settings.md`).
-`unlink run --refresh-hz 72|80|90|120` now sends it (default 72), and the driver's `fps` setting
+`openlink run --refresh-hz 72|80|90|120` now sends it (default 72), and the driver's `fps` setting
 sets `Prop_DisplayFrequency_Float`. Set both to the same value, for example `--refresh-hz 120`
 with `fps` 120. Unverified on a headset: whether the headset switches to the rate, and whether
 the encoder keeps up (the performance panel's "Encode time" must stay under the frame time).

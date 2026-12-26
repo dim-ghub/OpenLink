@@ -7,7 +7,7 @@ export function LibraryRefreshed({ onClose }: { onClose: () => void }) {
       <div className="dialog-content">
         <h2 className="dialog-title">Library refreshed</h2>
         <p className="dialog-text">
-          Unlink read your Steam library folders again. Games installed or removed in Steam show up here.
+          OpenLink read your Steam library folders again. Games installed or removed in Steam show up here.
         </p>
       </div>
       <div className="dialog-buttons">

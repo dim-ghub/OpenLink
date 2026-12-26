@@ -11,7 +11,7 @@ pub fn config_dir() -> Option<PathBuf> {
             .map(PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
     };
-    base.map(|b| b.join("Unlink"))
+    base.map(|b| b.join("OpenLink"))
 }
 
 /// Opens a `steam://` address or a web page with the system's handler. Only addresses this app

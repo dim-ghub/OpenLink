@@ -15,18 +15,18 @@ device disconnected after 500 ms without valid updates. The current direct
 coordinate mapping assumes both systems use the same axes; it must be
 checked on a real Quest before treating it as verified.
 
-To test, start SteamVR with the Unlink driver installed, then in PowerShell:
+To test, start SteamVR with the OpenLink driver installed, then in PowerShell:
 
 ```powershell
 Set-Location '<project-root>'
-$env:UNLINK_OPENVR_POSE = '1'
-$env:UNLINK_TEST_VIDEO = '0'
+$env:OPENLINK_OPENVR_POSE = '1'
+$env:OPENLINK_TEST_VIDEO = '0'
 python -B -u .\scratch\split_server.py
 ```
 
 Pair and launch from the headset. The server should log
 `OPENVR pose_bridge=publishing` and the SteamVR server should log
-`Unlink pose bridge receiving tracking`. Check SteamVR's device status while
+`OpenLink pose bridge receiving tracking`. Check SteamVR's device status while
 turning and translating the headset, then stop the server and verify the
 driver times out. No image is sent by this test.
 
@@ -43,7 +43,7 @@ direction; the correction still needs headset confirmation.
 
 The optional `pose_probe` build target samples the SteamVR raw HMD pose for
 15 seconds without starting SteamVR. It reports movement magnitudes rather
-than logging the user's positions. Set `UNLINK_OPENVR_DLL` to the OpenVR
+than logging the user's positions. Set `OPENLINK_OPENVR_DLL` to the OpenVR
 client DLL if SteamVR is installed outside the default location.
 
 SteamVR maintains seated and standing origins separately from the Quest's

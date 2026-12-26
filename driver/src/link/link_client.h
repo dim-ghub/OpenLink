@@ -86,7 +86,7 @@ int parse_hint(const char* text, size_t len, const char* key);
 int server_hint(const char* key);
 
 // True when a server has advertised itself (its token file exists and parses). The driver uses
-// this to stay idle, and not hijack SteamVR, when no Unlink server is running.
+// this to stay idle, and not hijack SteamVR, when no OpenLink server is running.
 bool server_advertised();
 
 }  // namespace ulnk::link

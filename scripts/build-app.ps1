@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-  Builds the Unlink desktop app and its Windows installer (one setup .exe, driver included).
+  Builds the OpenLink desktop app and its Windows installer (one setup .exe, driver included).
 .DESCRIPTION
   1. builds and tests the SteamVR driver (scripts/build-driver.ps1); it is always the x64 driver,
      because SteamVR itself is x64 even on Windows on ARM,
   2. copies the driver package next to the app so the installer carries it,
   3. builds the web front end and the Tauri app, then the NSIS installer:
-     target\app\<triple>\release\bundle\nsis\Unlink_<version>_<x64|arm64>-setup.exe
+     target\app\<triple>\release\bundle\nsis\OpenLink_<version>_<x64|arm64>-setup.exe
   Needs Visual Studio (C++; the ARM64 build tools for -Arch arm64), Rust, Node.js.
 .PARAMETER Arch
   x64 (default) or arm64. arm64 needs `rustup target add aarch64-pc-windows-msvc`.
@@ -25,7 +25,7 @@ if ($LASTEXITCODE -ne 0) { throw 'driver build failed' }
 $dest = Join-Path $root 'app\src-tauri\driver-pack'
 if (Test-Path $dest) { Remove-Item -Recurse -Force $dest }
 New-Item -ItemType Directory -Force $dest | Out-Null
-Copy-Item -Recurse (Join-Path $package 'unlink') (Join-Path $dest 'unlink')
+Copy-Item -Recurse (Join-Path $package 'openlink') (Join-Path $dest 'openlink')
 $env:CARGO_TARGET_DIR = Join-Path $root 'target\app'
 $tauriArgs = @('build')
 if ($Arch -eq 'arm64') { $tauriArgs += @('--target', 'aarch64-pc-windows-msvc') }

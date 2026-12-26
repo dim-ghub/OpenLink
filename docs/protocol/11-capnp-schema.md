@@ -1,4 +1,4 @@
-# Unlink — Protocol 11: Cap'n Proto schema, framing & pairing-value math
+# OpenLink — Protocol 11: Cap'n Proto schema, framing & pairing-value math
 
 Scope: the `arvr.xrsp.proto.handshake` capnp messages exchanged over the split-socket
 TLS channel (docs 04/08), the capnp wire framing, and the confirmation-code /
@@ -245,7 +245,7 @@ After `PairingAck` → `Connected`:
 
 ---
 
-## 8. Implementation checklist for Unlink (server side)
+## 8. Implementation checklist for OpenLink (server side)
 
 1. Read the Quest `Invite` (1112 B, single-segment capnp): parse root (7 data/13 ptr),
    `sessionType`@word0 and `sessionId`@word6. Read the client certificate from the TLS Certificate

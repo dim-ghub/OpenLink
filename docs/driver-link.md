@@ -1,6 +1,6 @@
 # Driver link: the local interface between the server and the SteamVR driver
 
-Status: **design, a tested codec** (`unlink-proto::driver_link`), the server-side listener and bridge (`unlink pair|run --driver-link`, `driver_link_io.rs`, `driver_feed.rs`), tested against a fake driver on loopback.
+Status: **design, a tested codec** (`openlink-proto::driver_link`), the server-side listener and bridge (`openlink pair|run --driver-link`, `driver_link_io.rs`, `driver_feed.rs`), tested against a fake driver on loopback.
 The C++ client in `driver/` (`driver/src/link/`) speaks it and is tested against the real listener.
 No driver has run in SteamVR yet and it has never run against a headset. It is a private loopback
 protocol, unrelated to the headset's wire format.
@@ -26,8 +26,8 @@ port=<decimal>
 token=<32 hex characters>
 ```
 
-The directory is `UNLINK_LINK_DIR` if set, else `%LOCALAPPDATA%\Unlink` (Windows) or
-`$XDG_STATE_HOME/unlink`, else `~/.local/state/unlink` (Unix; not `$XDG_RUNTIME_DIR`, which SteamVR's container does not share). On Unix the directory is created `0700` and the file `0600`;
+The directory is `OPENLINK_LINK_DIR` if set, else `%LOCALAPPDATA%\OpenLink` (Windows) or
+`$XDG_STATE_HOME/openlink`, else `~/.local/state/openlink` (Unix; not `$XDG_RUNTIME_DIR`, which SteamVR's container does not share). On Unix the directory is created `0700` and the file `0600`;
 on Windows the per-user directory's inherited ACL applies. The token is fresh per server run.
 The driver reads the file, connects, and sends `Hello` with the token; a wrong token, a wrong
 version or a second driver gets `Reject` and a closed connection. The token is a credential: it is
@@ -151,4 +151,4 @@ The driver and the server do not share a clock, so only durations cross the link
 
 The head pose echoed with a picture is the one SteamVR rendered it with. The virtual display is not told which, but SteamVR's frame timing list holds it: the entry that follows the newest one at Present() belongs to that picture (measured in real SteamVR with a test app that draws its head yaw into the picture while the head swings: 0.04 degrees median error, against 0.56 when the newest entry itself was used, a whole frame old). That entry appears about 10 ms after Present() at 72 Hz, usually while the picture is still being encoded, so the worker reads it just before sending. The driver then matches it to the headset sample it came from (RenderMatch).
 
-Stream settings ride in the link file: `unlink pair|run --driver-link` writes `fps=` (from `--refresh-hz`) and, when given, `bitrate_mbps=` (`--video-mbps`), `eye_width=` and `eye_height=` (`--eye-size WxH`); the driver reads them when SteamVR starts and they win over its SteamVR settings.
+Stream settings ride in the link file: `openlink pair|run --driver-link` writes `fps=` (from `--refresh-hz`) and, when given, `bitrate_mbps=` (`--video-mbps`), `eye_width=` and `eye_height=` (`--eye-size WxH`); the driver reads them when SteamVR starts and they win over its SteamVR settings.

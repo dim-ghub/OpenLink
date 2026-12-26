@@ -77,13 +77,13 @@ int hexval(char c) {
 // Same rule as the server (driver_link_io.rs `default_dir`). On Unix it is under the home
 // directory: vrserver runs in Steam's runtime container, which shares home but not /run/user.
 std::string link_file_path() {
-    std::string dir = env("UNLINK_LINK_DIR");
+    std::string dir = env("OPENLINK_LINK_DIR");
 #ifdef _WIN32
     const char sep = '\\';
     if (dir.empty()) {
         dir = env("LOCALAPPDATA");
         if (dir.empty()) return {};
-        dir += "\\Unlink";
+        dir += "\\OpenLink";
     }
 #else
     const char sep = '/';
@@ -94,7 +94,7 @@ std::string link_file_path() {
             if (dir.empty() || dir[0] != '/') return {};
             dir += "/.local/state";
         }
-        dir += "/unlink";
+        dir += "/openlink";
     }
 #endif
     return dir + sep + "driver-link.token";

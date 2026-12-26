@@ -1,85 +1,189 @@
-<div align="center">
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/WideLogoLight.png">
-  <source media="(prefers-color-scheme: light)" srcset="assets/WideLogoDark.png">
-  <img alt="Unlink logo" src="assets/WideLogoDark.png" width="400">
-</picture>
-<hr>
+# OpenLink
 
-### Your Quest. Your PC. An open source way to connect them.
+**Wireless PC VR for Meta Quest, without Meta's PC software.**
 
-An independent, open source reimplementation of the PC server of **Meta Quest Air Link**.
+OpenLink is an open source implementation of the PC side of Air Link, written in Rust with a C++ SteamVR
+driver. Your Quest connects to it through the headset's built-in Air Link menu, so there is nothing to
+install on the headset. Games run in SteamVR on your PC, on Linux or Windows.
 
-![Status: experimental](https://img.shields.io/badge/status-early%20prototype-f59e0b?style=flat-square)
-![Quest 3: tested](https://img.shields.io/badge/Quest%203-tested-7c3aed?style=flat-square)
-![Windows: prototype](https://img.shields.io/badge/Windows-prototype-0078d4?style=flat-square)
-[![License: MIT](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)](LICENSE)
+> [!WARNING]
+> OpenLink is alpha software. It has been tested on few headsets and PCs, and things will break. Please
+> report what you find.
 
-[The idea](#the-idea) · [Where things are](#where-things-are) · [Roadmap](#whats-next) · [Get involved](#get-involved)
+## Features
 
-</div>
+- **Native Air Link protocol.** Your Quest sees the PC in Quick Settings › Quest Link and connects as it
+  would to Meta's software. No sideloaded app, no developer mode.
+- **SteamVR driver.** Headset, both controllers (buttons, sticks, triggers, touch) and the SteamVR
+  dashboard.
+- **Hardware video encoding.** HEVC through VA-API on Linux and Media Foundation on Windows. The GPU copies
+  each picture directly; it never goes through system memory.
+- **Linux first-class.** Runs with SteamVR's Linux compositor (direct mode with DMA-BUF), keeps pairing
+  credentials in the Secret Service keyring, and can start with Steam through a
+  [Millennium](https://steambrew.app) plugin.
+- **Windows.** A desktop app with an installer, a setup wizard and a Steam library. Headset audio and
+  microphone are meant to appear as a USB audio device (via
+  [usbip-win2](https://github.com/vadimgrn/usbip-win2)); this works on Windows itself but has not yet
+  been tried with a headset.
+- **Safe by default.** No `unsafe` Rust. The pairing code is never written to a log or a file. Credentials
+  stay in your OS's secret storage. Logs go only to stderr.
 
+## Status
 
-## The idea
+| | Linux | Windows |
+| --- | --- | --- |
+| Pairing | Works | Works |
+| Reconnecting after a drop | Untested | Untested |
+| Head and controller tracking | Works | Works |
+| Games in SteamVR | Driver works in SteamVR; not yet played with a headset | Played (Beat Saber) |
+| Video encoding | VA-API (tested on AMD) | Media Foundation (tested on NVIDIA) |
+| Haptics | Untested | Untested |
+| Headset audio and microphone | Not yet | Built; not yet tried with a headset |
+| Start with Steam | Millennium plugin | Desktop app |
 
-We want to make the Quest's native wireless PC VR connection something the community can understand, build on, and improve. Unlink is being built from the ground up to speak the Air Link protocol on the PC and connect the headset to SteamVR.
+Tested with the Quest 3. Other Quest models, GPUs and distributions are untested. Reports in either
+direction are welcome.
 
-The long-term plan is a **Rust server** with an **OpenVR driver**. Right now, the working research prototype is mostly Python, with an experimental C++ SteamVR driver.
+## Requirements
+
+- A Meta Quest headset with Air Link, on the same network as the PC. Use 5 GHz or 6 GHz Wi-Fi; the PC is
+  best on a wired connection.
+- Steam with SteamVR.
+- A GPU with a hardware HEVC encoder:
+  - Linux: VA-API (Mesa on AMD or Intel).
+  - Windows: Media Foundation (NVIDIA, AMD or Intel drivers).
+
+## Install
+
+### Linux
+
+There are no packages yet, so build from source.
+
+1. **Install the build tools.** You need Rust (1.85 or newer), CMake, a C++17 compiler, pkg-config, and the Vulkan
+   and libva headers. On Arch:
+
+   ```bash
+   sudo pacman -S --needed rust cmake gcc pkgconf vulkan-headers vulkan-icd-loader libva
+   ```
+
+2. **Build and install the server:**
+
+   ```bash
+   cargo build --release -p openlink-server
+   install -Dm755 target/release/openlink ~/.local/bin/openlink
+   ```
+
+3. **Build the SteamVR driver and register it:**
+
+   ```bash
+   cmake -S driver -B build/driver -DCMAKE_BUILD_TYPE=Release
+   cmake --build build/driver
+   cmake --install build/driver --prefix ~/.local/share/openlink/driver
+   ~/.local/share/Steam/steamapps/common/SteamVR/bin/vrpathreg.sh adddriver ~/.local/share/openlink/driver/openlink
+   ```
+
+4. **Optional: start with Steam.** See [`millennium-plugin/`](millennium-plugin/README.md).
+
+### Windows
+
+Build the desktop app and its installer with `scripts/build-app.ps1`; see [`driver/README.md`](driver/README.md)
+for the driver on its own. The installer registers the driver, adds a firewall rule and guides you
+through the optional audio driver.
+
+## Usage
+
+**Pair once.** Run the following, then on the Quest open Quick Settings › Quest Link, turn on Air Link and
+pick your PC:
+
+```bash
+openlink pair --driver-link
+```
+
+Check that the code on the headset matches the one in your terminal, then confirm on both.
+
+**Then, every time:**
+
+```bash
+openlink run --driver-link
+```
+
+Then start SteamVR or a VR game from Steam. `openlink run` waits for the headset, reconnects if the link
+drops, and stops with Ctrl-C.
+
+Other useful commands:
+
+| Command | What it does |
+| --- | --- |
+| `openlink status` | Show the paired headset |
+| `openlink forget` | Remove the pairing and its credentials |
+| `openlink doctor` | Check this PC for everything OpenLink needs (changes nothing) |
+| `openlink service` / `openlink ctl` | Background mode for front ends such as the Steam plugin |
+
+Common options for `pair` and `run`:
+
+| Option | What it sets |
+| --- | --- |
+| `--refresh-hz 72\|80\|90\|120` | Display refresh rate |
+| `--video-mbps N` | Video bit rate |
+| `--eye-size WxH` | Resolution per eye |
+| `--audio` | Headset audio and microphone |
+
+`openlink help run` lists every option.
+
+## How it works
 
 ```mermaid
 flowchart LR
-    A[Quest Headset] <-->|Air Link Protocol| B[Unlink Server]
-    B <-->|IPC| C[OpenVR Driver]
-    C <--> D[SteamVR]
+    Q[Quest] <-->|Air Link over Wi-Fi| S[openlink server]
+    S <-->|local link| D[SteamVR driver]
+    D <--> V[SteamVR and games]
 ```
 
+- The **server** (`crates/`) pairs with the headset over TLS and serves the streaming session: tracking
+  and input in, video, audio and haptics out.
+- The **driver** (`driver/`) presents the headset and controllers to SteamVR. It also takes the
+  compositor's frames and encodes them on the GPU.
+- The two talk over a loopback socket that only your user can open.
 
-## Where things are
-
-**This is real, but it is very early.** Unlink is not ready to replace your everyday VR setup, and there is no supported release or installation guide yet.
-
-There are two code bases. The **Rust server** (`crates/`, a command-line program) is the production path. The Python prototype that proved the protocol is not in this repository.
-
-On one Quest 3 and a Windows PC, the Rust server pairs with the headset, serves its streaming session, receives head and controller tracking, and streams a live SteamVR picture to it through the C++ driver; a real game (Beat Saber) has been played that way, with working controllers and the SteamVR menu. It is early: quality, latency and frame rate are still being tuned, and most things below are checked on one headset and one PC only.
-
-| Area | Current state |
+| Path | Contents |
 | --- | --- |
-| **Pairing** | Works on one Quest 3 on Windows; stored in the Windows credential store. The headset does not present one stable certificate, so each launch asks you to confirm the on-screen code. **Linux (Arch-based):** the server starts, but pairing from the headset did not work in a first test; not investigated yet. |
-| **Session and tracking** | Launch connection, capability exchange, head and controller poses, buttons, thumbsticks and triggers work from real traffic. The left menu button opens the SteamVR dashboard; the right Meta button shows a performance panel in VR. |
-| **Video** | The driver copies SteamVR's picture on the GPU and encodes HEVC with the Windows hardware encoder (NVIDIA tried). Pictures are one frame each, as in the official client; the encoder raises its quality floor automatically if a picture would not fit. Frame rate, bit rate and latency are measured live in the panel, not yet benchmarked. 120 Hz, resolutions near the official 5408x2912, and AMD or Intel encoders are untested. |
-| **SteamVR driver** | A C++ driver (headset, controllers, input, haptic forwarding, virtual display, performance panel) loads in SteamVR and runs; it builds and passes its tests in CI (the workflow itself has not run on GitHub). Floor and boundary are a fixed offset, not read from the headset. Head prediction and pose handling are tunable in the driver settings. |
-| **Audio** | A test tone and a microphone level meter only. PC audio and the headset microphone are not connected. |
-| **Haptics** | Forwarded from the driver to the server; not yet sent to the headset. |
-| **Compatibility** | One Quest 3, Windows 11, one NVIDIA GPU. Everything else is unverified. |
+| `crates/openlink-proto` | Wire formats: framing, encryption envelope, tracking, audio, video metadata. Pure code with no I/O |
+| `crates/openlink-tls` | The TLS 1.2 server used for pairing |
+| `crates/openlink-server` | The `openlink` program |
+| `driver/` | The SteamVR driver (C++) |
+| `app/` | The Windows desktop app (Tauri) |
+| `millennium-plugin/` | Steam integration for Linux |
+| `docs/` | Protocol and design notes |
 
-## What's next
+## Building and testing
 
-- **Quality and feel:** resolution toward the official client's, 90 and 120 Hz, lower latency, a render-pose match that removes the remaining wobble, adaptive bit rate.
-- **Understand the official client:** what its picture metadata and size fields mean (needs more captures and study), and how it reaches its 200 Mb/s setting.
-- **Make the controllers complete:** haptics to the headset, hand tracking, floor and boundary from the headset.
-- **Make connections stick:** persistent pairing, reconnects and useful error messages; find out why Linux pairing fails.
-- **Audio:** capture PC audio and carry the headset microphone to the PC.
-- **Get ready for real use:** other GPUs and headsets, an installer or release build, a setup guide.
-## Get involved
+```bash
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cmake -S driver -B build/driver && cmake --build build/driver && ctest --test-dir build/driver
+```
 
-**Human and AI-assisted contributors are welcome.** Whether you enjoy reverse engineering, Rust, VR, testing, documentation, or finding the bug everyone else missed, we'd love your help. Contributions should be reviewed and tested on real hardware, however they were made.
+The tests are deterministic and need no headset. Anything about real hardware (a headset, a GPU or
+SteamVR) has to be tried by hand. Please say in a pull request what you tested and on what.
 
-Found something interesting? [Open an issue](https://github.com/unlink-org/Unlink/issues). Please keep private keys, certificates, packet captures, and personal device identifiers out of public reports.
+## Contributing
 
-### AI Use
+Issues and pull requests are welcome. Reverse engineering, testing on hardware this project hasn't seen,
+packaging and documentation are all especially useful.
 
-To be upfront about it, Unlink is researched and built with heavy assistance from **AI coding agents** (such as Codex and Claude). Because AI generated C++ and Rust code can contain hallucinations:
-- **Tested on hardware:** Everything is verified against real personal Quest hardware.
-- **Extra scrutiny is welcome:** If you spot an unverified offset or memory safety issue, please flag it in an issue or PR.
+Never post private keys, certificates, packet captures or device serial numbers in issues or pull
+requests.
 
-## License & Disclaimer
+## Credits
 
-Unlink is available under the [MIT License](LICENSE).
+OpenLink is a hard fork of [Unlink](https://github.com/unlink-org/Unlink) by unlink-org, which first did
+the protocol research and wrote the server and Windows driver. It is still under the MIT license.
 
-**Disclaimer:**
-- **Independent project:** Unlink is an independent, community-driven clean-room reimplementation and is not affiliated with, authorized, maintained, or endorsed by Meta Platforms, Inc. or Valve Corporation. All product names, trademarks, and registered trademarks are property of their respective owners.
-- **Use at your own risk:** This is experimental, early-stage software that interacts with VR drivers and network protocols. It is provided "as is" without warranty of any kind—use it at your own risk.
+## License and disclaimer
 
-<div align="center">
-  <img alt="Unlink logo" src="assets/Logo.png" width="100">
-</div>
+[MIT](LICENSE).
+
+OpenLink is an independent project. It is not affiliated with, endorsed by or supported by Meta Platforms,
+Inc. or Valve Corporation. "Meta", "Quest" and "Air Link" are trademarks of Meta Platforms, Inc.; "Steam"
+and "SteamVR" are trademarks of Valve Corporation. The software comes with no warranty.

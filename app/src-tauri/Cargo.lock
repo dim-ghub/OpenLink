@@ -2636,6 +2636,56 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
+name = "openlink-desktop"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "openlink-server",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-build",
+]
+
+[[package]]
+name = "openlink-proto"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "sha2",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "openlink-server"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "ctrlc",
+ "getrandom 0.4.4",
+ "keyring",
+ "openlink-proto",
+ "openlink-tls",
+ "sha2",
+ "socket2",
+ "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "openlink-tls"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "getrandom 0.4.4",
+ "hmac",
+ "rsa",
+ "sha2",
+ "thiserror 2.0.21",
+ "x509-cert",
+]
+
+[[package]]
 name = "option-ext"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4236,56 +4286,6 @@ checksum = "f4987bdc12753382e0bec4a65c50738ffaabc998b9cdd1f952fb5f39b0048a96"
 dependencies = [
  "crypto-common",
  "ctutils",
-]
-
-[[package]]
-name = "unlink-desktop"
-version = "0.1.0-alpha.1"
-dependencies = [
- "serde",
- "serde_json",
- "tauri",
- "tauri-build",
- "unlink-server",
-]
-
-[[package]]
-name = "unlink-proto"
-version = "0.1.0"
-dependencies = [
- "aes-gcm",
- "sha2",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "unlink-server"
-version = "0.1.0"
-dependencies = [
- "clap",
- "ctrlc",
- "getrandom 0.4.4",
- "keyring",
- "sha2",
- "socket2",
- "thiserror 2.0.21",
- "tracing",
- "tracing-subscriber",
- "unlink-proto",
- "unlink-tls",
-]
-
-[[package]]
-name = "unlink-tls"
-version = "0.1.0"
-dependencies = [
- "aes-gcm",
- "getrandom 0.4.4",
- "hmac",
- "rsa",
- "sha2",
- "thiserror 2.0.21",
- "x509-cert",
 ]
 
 [[package]]

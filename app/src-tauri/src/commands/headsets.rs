@@ -1,15 +1,15 @@
 use super::poisoned;
 use crate::state::{headsets, AppState};
 use tauri::{AppHandle, Manager, State};
-use unlink_server::pair_cmd::Mode;
+use openlink_server::pair_cmd::Mode;
 
 /// Session options from the saved settings; headset audio only when its driver is present.
-pub fn session_args(state: &AppState) -> Result<unlink_server::cli::SessionArgs, String> {
+pub fn session_args(state: &AppState) -> Result<openlink_server::cli::SessionArgs, String> {
     let settings = state.settings.read().map_err(poisoned)?.clone();
     let wants_audio = settings.audio;
     // A quick file check, not the slow system probe: the engine reports a real attach failure.
     let audio_ready =
-        wants_audio && (!cfg!(windows) || unlink_server::usb_audio::usbip_exe().is_some());
+        wants_audio && (!cfg!(windows) || openlink_server::usb_audio::usbip_exe().is_some());
     Ok(settings.session_args(audio_ready))
 }
 

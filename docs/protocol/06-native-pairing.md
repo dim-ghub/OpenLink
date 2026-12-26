@@ -1,4 +1,4 @@
-# Unlink — Protocol 06: Native pairing (Quest `xrspd` + PC client) — Step 3
+# OpenLink — Protocol 06: Native pairing (Quest `xrspd` + PC client) — Step 3
 
 Targets (all local, gitignored, in `_local/`):
 - `libxrspdhelper.so` — 5,090,400 bytes, ARM64, from `/system_ext/lib64/`. The real
@@ -81,7 +81,7 @@ Messages (`arvr::xrsp::proto::handshake`): `Invite`, `InviteOk`, `InviteAck`,
   `issuer=CN=localhost` (self-signed), **SHA256WithRSA**, **RSA 2048**, validity
   exactly **1 year** (notBefore = generation time). Regenerated per install/launch
   (the on-disk copy is dated at each app start; the capture's differed).
-- Our Unlink server must present a cert of this shape: **v1, CN=localhost,
+- Our OpenLink server must present a cert of this shape: **v1, CN=localhost,
   self-signed, serial 1, SHA256WithRSA, RSA-2048, no extensions, ~1-year validity.**
   (A v3 cert with SAN/basicConstraints/keyUsage is structurally different; even
   though TLS accepts any cert, matching the template is the safe choice and may
@@ -108,12 +108,12 @@ The handshake stall is **not** cert pinning. Two candidates remain, and only a f
    `Certificate fingerprints do not match` or a codeGeneration/pairing error, then closes.
 Requested from operator (adb; this agent has none): a `logcat` during one failed
 pair attempt, filtered for `xrsp|Xrsp|XRS|ossdk|pairing|cert`, plus a fresh
-`unlink_live_NN.pcapng`.
+`openlink_live_NN.pcapng`.
 
 ## Implementation note (Rust plan)
 - The Quest client offers **only** `0x009d` = `TLS_RSA_WITH_AES_256_GCM_SHA384`
   (static-RSA key exchange, TLS 1.2). **`rustls` cannot do static-RSA suites** — the
-  Unlink server must use **BoringSSL or OpenSSL** (or a custom stack) to negotiate
+  OpenLink server must use **BoringSSL or OpenSSL** (or a custom stack) to negotiate
   `0x009d`, present the v1 `CN=localhost` cert, and send a `CertificateRequest`.
   This overrides the earlier "tokio + rustls" assumption for the TLS terminator;
   tokio can still drive the async socket/capnp framing.

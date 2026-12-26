@@ -161,7 +161,7 @@ void VirtualDisplay::probe_picture(const Slot& slot) {
     context_->Unmap(staging.Get(), 0);
     if (!n || !log_) return;
     char line[160];
-    std::snprintf(line, sizeof(line), "Unlink picture probe: mean bytes %llu,%llu,%llu min=%u max=%u (format %u)",
+    std::snprintf(line, sizeof(line), "OpenLink picture probe: mean bytes %llu,%llu,%llu min=%u max=%u (format %u)",
                   sum[0] / n, sum[1] / n, sum[2] / n, lo, hi, unsigned(desc.Format));
     log_(line);
 }
@@ -193,10 +193,10 @@ bool VirtualDisplay::ensure_encoder(const D3D11_TEXTURE2D_DESC& desc) {
     }
     char line[160];
     if (encoder_) {
-        std::snprintf(line, sizeof(line), "Unlink encoder %s ready at %ux%u.", encoder_->name(),
+        std::snprintf(line, sizeof(line), "OpenLink encoder %s ready at %ux%u.", encoder_->name(),
                       desc.Width, desc.Height);
     } else {
-        std::snprintf(line, sizeof(line), "Unlink has no encoder: %s. Frames are dropped.", reason.c_str());
+        std::snprintf(line, sizeof(line), "OpenLink has no encoder: %s. Frames are dropped.", reason.c_str());
     }
     if (log_) log_(line);
     return encoder_ != nullptr;
@@ -275,9 +275,9 @@ void VirtualDisplay::worker() {
                     logged_kbps_ = now_kbps;
                     char note[160];
                     if (fits)
-                        std::snprintf(note, sizeof(note), "Unlink video bit rate now %u of %u Mb/s.", now_kbps / 1000, rate_.cap() / 1000);
+                        std::snprintf(note, sizeof(note), "OpenLink video bit rate now %u of %u Mb/s.", now_kbps / 1000, rate_.cap() / 1000);
                     else
-                        std::snprintf(note, sizeof(note), "Unlink picture of %zu bytes is over the frame limit; video bit rate now %u of %u Mb/s.", out.data.size(), now_kbps / 1000, rate_.cap() / 1000);
+                        std::snprintf(note, sizeof(note), "OpenLink picture of %zu bytes is over the frame limit; video bit rate now %u of %u Mb/s.", out.data.size(), now_kbps / 1000, rate_.cap() / 1000);
                     log_(note);
                 }
                 if (!fits) {
@@ -314,7 +314,7 @@ void VirtualDisplay::worker() {
                 }
             } else if (!error.empty()) {
                 ++failed_;
-                if (log_) log_("Unlink encoder error.");
+                if (log_) log_("OpenLink encoder error.");
             }
         } else {
             ++dropped_;

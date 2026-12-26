@@ -1,5 +1,5 @@
 {
-  "driver_unlink": {
+  "driver_openlink": {
     "controller_pitch_left_degrees": 45.0,
     "controller_pitch_right_degrees": 45.0,
     "fps": 72,

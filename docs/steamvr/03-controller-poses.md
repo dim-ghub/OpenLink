@@ -1,6 +1,6 @@
 # OpenVR controller pose milestone
 
-The prototype registers two controller devices alongside the Unlink HMD.
+The prototype registers two controller devices alongside the OpenLink HMD.
 The Python server forwards the two controller pose IDs from the existing Quest
 tracking messages over the local loopback pose bridge. The driver checks packet
 shape, timestamp freshness, quaternion, and per-device ordering, then reports

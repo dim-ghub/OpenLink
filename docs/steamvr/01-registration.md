@@ -1,4 +1,4 @@
-# Unlink SteamVR driver: registration prototype
+# OpenLink SteamVR driver: registration prototype
 
 This is the first OpenVR milestone: a provider registers one prototype HMD.
 It deliberately reports an invalid pose and supplies placeholder display
@@ -19,9 +19,9 @@ python -B -m unittest test_factory
 
 Register the `driver` directory with SteamVR's `vrpathreg.exe adddriver`;
 use `vrpathreg.exe removedriver` with the same directory to undo registration.
-Start SteamVR and inspect its server log for `Unlink provider loaded`,
-`Unlink HMD registration accepted`, and `Unlink HMD activated`. Verify the
-Unlink HMD appears in SteamVR before proceeding to real pose integration.
+Start SteamVR and inspect its server log for `OpenLink provider loaded`,
+`OpenLink HMD registration accepted`, and `OpenLink HMD activated`. Verify the
+OpenLink HMD appears in SteamVR before proceeding to real pose integration.
 
 Validation: On 2026-12-05, SteamVR loaded the DLL, accepted registration,
 activated the HMD, and selected it as the active HMD. The user also confirmed

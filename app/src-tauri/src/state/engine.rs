@@ -4,8 +4,8 @@ use serde::Serialize;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
-use unlink_server::engine::{self, Event, Handle};
-use unlink_server::pair_cmd::Mode;
+use openlink_server::engine::{self, Event, Handle};
+use openlink_server::pair_cmd::Mode;
 
 #[derive(Clone, Copy, Serialize, PartialEq, Eq, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -100,7 +100,7 @@ impl Engine {
         lock(&self.inner).phase != Phase::Stopped
     }
 
-    pub fn start(&self, mode: Mode, args: unlink_server::cli::SessionArgs) -> Result<(), String> {
+    pub fn start(&self, mode: Mode, args: openlink_server::cli::SessionArgs) -> Result<(), String> {
         let generation = {
             let mut i = lock(&self.inner);
             if i.phase != Phase::Stopped {
@@ -244,7 +244,7 @@ mod tests {
     #[test]
     fn starting_without_a_pairing_fails_and_returns_to_stopped() {
         let e = Engine::default();
-        let mut args = unlink_server::cli::SessionArgs::for_app();
+        let mut args = openlink_server::cli::SessionArgs::for_app();
         args.refresh_hz = 33; // rejected before anything is opened
         assert!(e.start(Mode::Run, args).is_err());
         let v = e.view();

@@ -1,4 +1,4 @@
-// The Unlink panel in Steam (Millennium quick access / plugin settings): server state, pairing with
+// The OpenLink panel in Steam (Millennium quick access / plugin settings): server state, pairing with
 // a code check, and a few settings. A small poller also watches for a headset asking to pair and
 // raises a Steam toast that opens this panel; the toast never contains the code.
 import { definePlugin, DialogButton, Dropdown, Field, Millennium, toaster, Toggle } from 'millennium';
@@ -45,7 +45,7 @@ function parse<T>(text: string | undefined, fallback: T): T {
 const phaseText: Record<string, string> = {
 	unpaired: 'No headset paired yet.',
 	starting: 'Starting…',
-	waiting: 'Waiting for the headset. On the Quest, open Quick Settings › Quest Link (Air Link) and choose "Unlink".',
+	waiting: 'Waiting for the headset. On the Quest, open Quick Settings › Quest Link (Air Link) and choose "OpenLink".',
 	awaitingConfirmation: 'Your headset is asking to pair. Compare the codes:',
 	connecting: 'Headset found, connecting…',
 	streaming: 'Streaming. Start SteamVR or a VR game.',
@@ -54,13 +54,13 @@ const phaseText: Record<string, string> = {
 };
 
 function describe(s: Status): string {
-	if (!s.running) return 'The Unlink server is not running.';
+	if (!s.running) return 'The OpenLink server is not running.';
 	if (s.pairing && s.phase === 'waiting')
-		return 'Pairing: on the Quest, open Quick Settings › Quest Link (Air Link) and choose "Unlink".';
+		return 'Pairing: on the Quest, open Quick Settings › Quest Link (Air Link) and choose "OpenLink".';
 	return phaseText[s.phase ?? ''] ?? s.phase ?? '';
 }
 
-const UnlinkPanel = () => {
+const OpenLinkPanel = () => {
 	const [status, setStatus] = useState<Status>({ running: false });
 	const [settings, setSettings] = useState<Settings | null>(null);
 	const [note, setNote] = useState<string>('');
@@ -163,7 +163,7 @@ const UnlinkPanel = () => {
 					</Field>
 					<Field
 						label="Server program"
-						description={settings.found ? settings.found : 'Not found. Copy the server to ~/.local/share/unlink/bin/unlink or set UNLINK_BIN.'}
+						description={settings.found ? settings.found : 'Not found. Copy the server to ~/.local/share/openlink/bin/openlink or set OPENLINK_BIN.'}
 					/>
 				</>
 			)}
@@ -187,10 +187,10 @@ function watchForPairing() {
 		const asking = s.running && s.phase === 'awaitingConfirmation';
 		if (asking && !announced) {
 			toaster.toast({
-				title: 'Unlink',
+				title: 'OpenLink',
 				body: 'Your headset is asking to pair. Click to compare the codes.',
 				duration: 15000,
-				onClick: () => Millennium.openQuickAccess({ plugin: 'unlink' }),
+				onClick: () => Millennium.openQuickAccess({ plugin: 'openlink' }),
 			});
 		}
 		announced = asking;
@@ -200,8 +200,8 @@ function watchForPairing() {
 export default definePlugin(() => {
 	watchForPairing();
 	return {
-		title: 'Unlink',
+		title: 'OpenLink',
 		icon: <Icon />,
-		content: <UnlinkPanel />,
+		content: <OpenLinkPanel />,
 	};
 });

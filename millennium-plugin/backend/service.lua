@@ -1,4 +1,4 @@
--- Finding, starting and talking to the `unlink` program.
+-- Finding, starting and talking to the `openlink` program.
 
 local millennium = require("millennium")
 local utils      = require("utils")
@@ -33,10 +33,9 @@ local function q(s)
     return "'" .. tostring(s):gsub("'", "'\\''") .. "'"
 end
 
--- True when `path` is Unlink's server: its `ctl status` prints the service's JSON. This matters
--- because coreutils also ships a program called `unlink` (it deletes files), so a PATH search or
--- /usr/bin would find the wrong one. Two operands make coreutils refuse without touching anything.
-local function is_unlink_server(path)
+-- True when `path` is OpenLink's server: its `ctl status` prints the service's JSON, so an unrelated
+-- program that happens to share the name is never started.
+local function is_openlink_server(path)
     if not fs.exists(path) then
         return false
     end
@@ -44,8 +43,8 @@ local function is_unlink_server(path)
     return out ~= nil and out:find('{"running":', 1, true) ~= nil
 end
 
--- The `unlink` server program: the configured path, $UNLINK_BIN, one shipped next to the plugin
--- (bin/unlink), then ~/.local/share/unlink/bin/unlink. PATH is deliberately not searched.
+-- The `openlink` server program: the configured path, $OPENLINK_BIN, one shipped next to the plugin
+-- (bin/openlink), $XDG_DATA_HOME/openlink/bin/openlink, ~/.local/bin, then PATH.
 local found_binary = nil
 function M.binary()
     if found_binary and fs.exists(found_binary) then
@@ -57,23 +56,34 @@ function M.binary()
     if configured and configured ~= "" then
         table.insert(candidates, configured)
     end
-    local env = utils.getenv("UNLINK_BIN")
+    local env = utils.getenv("OPENLINK_BIN")
     if env and env ~= "" then
         table.insert(candidates, env)
     end
     local backend = utils.get_backend_path()
     if backend then
-        table.insert(candidates, backend .. "/../bin/unlink")
+        table.insert(candidates, backend .. "/../bin/openlink")
     end
     local data = utils.getenv("XDG_DATA_HOME")
     local home = utils.getenv("HOME")
     if data and data:sub(1, 1) == "/" then
-        table.insert(candidates, data .. "/unlink/bin/unlink")
+        table.insert(candidates, data .. "/openlink/bin/openlink")
     elseif home then
-        table.insert(candidates, home .. "/.local/share/unlink/bin/unlink")
+        table.insert(candidates, home .. "/.local/share/openlink/bin/openlink")
+    end
+    if home then
+        table.insert(candidates, home .. "/.local/bin/openlink")
+        table.insert(candidates, home .. "/.cargo/bin/openlink")
+    end
+    local on_path = utils.exec("command -v openlink 2>/dev/null")
+    if on_path then
+        on_path = utils.trim(on_path)
+        if on_path ~= "" then
+            table.insert(candidates, on_path)
+        end
     end
     for _, path in ipairs(candidates) do
-        if is_unlink_server(path) then
+        if is_openlink_server(path) then
             found_binary = path
             return path
         end
@@ -81,7 +91,7 @@ function M.binary()
     return nil
 end
 
--- Runs `unlink ctl <request>` and returns its one JSON line (or nil).
+-- Runs `openlink ctl <request>` and returns its one JSON line (or nil).
 function M.ctl(request)
     local bin = M.binary()
     if not bin then
@@ -108,7 +118,7 @@ end
 function M.start()
     local bin = M.binary()
     if not bin then
-        return false, "the Unlink server program was not found (see the plugin README)"
+        return false, "the OpenLink server program was not found (see the plugin README)"
     end
     if M.running() then
         return true, "already running"
@@ -125,7 +135,7 @@ function M.start()
             return true, "started"
         end
     end
-    return false, "the server did not start (run `unlink service` in a terminal to see why)"
+    return false, "the server did not start (run `openlink service` in a terminal to see why)"
 end
 
 function M.stop()

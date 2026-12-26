@@ -7,7 +7,7 @@ identifies the same controller IDs used by the pose stream. This makes it a
 candidate source of button and analog state, but field meanings are not yet
 verified.
 
-The Python prototype has an opt-in `UNLINK_INPUT_DIAGNOSTICS=1` mode that
+The Python prototype has an opt-in `OPENLINK_INPUT_DIAGNOSTICS=1` mode that
 prints bounded changes to those entries. Controlled single-input tests are
 needed to establish which bytes correspond to trigger, grip, thumbstick and
 buttons before publishing them as OpenVR input components. The diagnostic

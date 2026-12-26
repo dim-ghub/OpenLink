@@ -1,5 +1,5 @@
-// Unlink SteamVR driver: the OpenVR device model. It owns no network protocol of its own; the
-// Unlink server (Rust) talks to the headset and this driver talks to the server over the
+// OpenLink SteamVR driver: the OpenVR device model. It owns no network protocol of its own; the
+// OpenLink server (Rust) talks to the headset and this driver talks to the server over the
 // loopback driver link (docs/driver-link.md). Capture and GPU encoding live in video/.
 //
 // Windows: a display redirect device with a virtual display (Direct3D 11, Media Foundation).
@@ -183,9 +183,9 @@ public:
         index_ = index;
         auto c = vr::VRProperties()->TrackedDeviceToPropertyContainer(index);
         auto* p = vr::VRProperties();
-        p->SetStringProperty(c, vr::Prop_TrackingSystemName_String, "Unlink");
-        p->SetStringProperty(c, vr::Prop_ModelNumber_String, "Unlink Headset");
-        p->SetStringProperty(c, vr::Prop_ManufacturerName_String, "Unlink");
+        p->SetStringProperty(c, vr::Prop_TrackingSystemName_String, "OpenLink");
+        p->SetStringProperty(c, vr::Prop_ModelNumber_String, "OpenLink Headset");
+        p->SetStringProperty(c, vr::Prop_ManufacturerName_String, "OpenLink");
         p->SetStringProperty(c, vr::Prop_NamedIconPathDeviceReady_String, "{oculus}/icons/quest_headset_ready.png");
         p->SetStringProperty(c, vr::Prop_NamedIconPathDeviceOff_String, "{oculus}/icons/quest_headset_off.png");
         p->SetStringProperty(c, vr::Prop_NamedIconPathDeviceSearching_String,
@@ -200,7 +200,7 @@ public:
         p->SetBoolProperty(c, vr::Prop_HasDriverDirectModeComponent_Bool, direct_ != nullptr);
         p->SetBoolProperty(c, vr::Prop_HasVirtualDisplayComponent_Bool, false);
 #endif
-        log("Unlink headset activated.");
+        log("OpenLink headset activated.");
         return vr::VRInitError_None;
     }
     void Deactivate() override { index_ = vr::k_unTrackedDeviceIndexInvalid; }
@@ -226,13 +226,13 @@ public:
         index_ = index;
         vr::EVRSettingsError err = vr::VRSettingsError_None;
         const char* key = hand_ == 0 ? "controller_pitch_left_degrees" : "controller_pitch_right_degrees";
-        const float pitch = vr::VRSettings()->GetFloat("driver_unlink", key, &err);
+        const float pitch = vr::VRSettings()->GetFloat("driver_openlink", key, &err);
         pitch_ = err == vr::VRSettingsError_None && std::isfinite(pitch) && std::fabs(pitch) <= 180 ? pitch : 0.0;
 
         auto* p = vr::VRProperties();
         auto c = p->TrackedDeviceToPropertyContainer(index);
         const bool left = hand_ == 0;
-        p->SetStringProperty(c, vr::Prop_TrackingSystemName_String, "Unlink");
+        p->SetStringProperty(c, vr::Prop_TrackingSystemName_String, "OpenLink");
         // Present as a Touch controller so games find their default bindings (an unknown
         // controller type has none, which left Beat Saber without controllers). The input profile
         // comes from SteamVR's own Oculus driver.
@@ -274,7 +274,7 @@ public:
                                   vr::VRScalarUnits_NormalizedOneSided);
         in->CreateBooleanComponent(c, "/input/trigger/click", &trigger_click_);
         in->CreateBooleanComponent(c, "/input/trigger/touch", &trigger_touch_);
-        log(left ? "Unlink left controller activated." : "Unlink right controller activated.");
+        log(left ? "OpenLink left controller activated." : "OpenLink right controller activated.");
         return vr::VRInitError_None;
     }
     void Deactivate() override {
@@ -306,7 +306,7 @@ public:
         if (e.pressed != last_pressed_) {
             last_pressed_ = e.pressed;
             char line[96];
-            std::snprintf(line, sizeof(line), "Unlink input %s pressed=0x%08x", hand_ == 0 ? "left" : "right", e.pressed);
+            std::snprintf(line, sizeof(line), "OpenLink input %s pressed=0x%08x", hand_ == 0 ? "left" : "right", e.pressed);
             log(line);
         }
         set_bool(first_, v_first_, (e.pressed & mask_.first) != 0);
@@ -347,9 +347,9 @@ public:
     explicit Redirect(ulnk::video::VirtualDisplay& display, uint64_t luid) : display_(display), luid_(luid) {}
     vr::EVRInitError Activate(uint32_t index) override {
         auto c = vr::VRProperties()->TrackedDeviceToPropertyContainer(index);
-        vr::VRProperties()->SetStringProperty(c, vr::Prop_ModelNumber_String, "Unlink display redirect");
+        vr::VRProperties()->SetStringProperty(c, vr::Prop_ModelNumber_String, "OpenLink display redirect");
         vr::VRProperties()->SetUint64Property(c, vr::Prop_GraphicsAdapterLuid_Uint64, luid_);
-        log("Unlink display redirect activated.");
+        log("OpenLink display redirect activated.");
         return vr::VRInitError_None;
     }
     void Deactivate() override {}
@@ -379,15 +379,15 @@ class Provider final : public vr::IServerTrackedDeviceProvider {
 public:
     vr::EVRInitError Init(vr::IVRDriverContext* context) override {
         VR_INIT_SERVER_DRIVER_CONTEXT(context);
-        // Stay out of the way when no Unlink server is running (and when a real headset is up).
+        // Stay out of the way when no OpenLink server is running (and when a real headset is up).
         if (!ulnk::link::server_advertised()) {
-            log("Unlink idle: no Unlink server is running.");
+            log("OpenLink idle: no OpenLink server is running.");
             return vr::VRInitError_None;
         }
         vr::TrackedDevicePose_t hmd{};
         vr::VRServerDriverHost()->GetRawTrackedDevicePoses(0, &hmd, 1);
         if (hmd.bDeviceIsConnected) {
-            log("Unlink idle: another headset is active.");
+            log("OpenLink idle: another headset is active.");
             return vr::VRInitError_None;
         }
 
@@ -395,10 +395,10 @@ public:
         // SteamVR settings.
         const auto option = [](const char* key) {
             const int hint = ulnk::link::server_hint(key);
-            return hint >= 0 ? hint : int(vr::VRSettings()->GetInt32("driver_unlink", key));
+            return hint >= 0 ? hint : int(vr::VRSettings()->GetInt32("driver_openlink", key));
         };
         g_bias = float(std::clamp(ulnk::link::server_hint("centre_bias"), 0, 100)) / 100.f;
-        if (g_bias > 0.f) log("Unlink picture: the centre gets more pixels than the edges.");
+        if (g_bias > 0.f) log("OpenLink picture: the centre gets more pixels than the edges.");
         uint32_t fps = uint32_t(option("fps"));
         if (fps < 30 || fps > 144) fps = 72;
         uint32_t mbps = uint32_t(option("bitrate_mbps"));
@@ -451,15 +451,15 @@ public:
             // 1 keeps every picture a keyframe (verified); 0 allows predicted pictures, far more
             // efficient but unverified against the headset. min_qp is the quality floor that keeps
             // single pictures inside the frame limit.
-            const int intra = vr::VRSettings()->GetInt32("driver_unlink", "intra_only");
-            int qp = vr::VRSettings()->GetInt32("driver_unlink", "min_qp");
+            const int intra = vr::VRSettings()->GetInt32("driver_openlink", "intra_only");
+            int qp = vr::VRSettings()->GetInt32("driver_openlink", "min_qp");
             if (qp < 0 || qp > 51) qp = 36;
             display_->set_encoder_options(intra != 0, uint32_t(qp),
                                           int(setting_float("encoder_speed", 0.f, -1.f, 100.f)));
         }
         uint64_t luid = 0;
         if (!display_->Prepare(luid)) {
-            log("Unlink display preparation failed.");
+            log("OpenLink display preparation failed.");
             display_.reset();
             link_.stop();
             return vr::VRInitError_Driver_Failed;
@@ -472,9 +472,9 @@ public:
         }
         redirect_ = std::make_unique<Redirect>(*display_, luid);
         // The redirect is registered before the headset, as the prototype required.
-        if (!vr::VRServerDriverHost()->TrackedDeviceAdded("unlink-display-redirect",
+        if (!vr::VRServerDriverHost()->TrackedDeviceAdded("openlink-display-redirect",
                                                          vr::TrackedDeviceClass_DisplayRedirect, redirect_.get()))
-            log("Unlink display redirect registration failed.");
+            log("OpenLink display redirect registration failed.");
 #else
         display_ = std::make_unique<ulnk::linux_vr::DirectDisplay>(
             link_,
@@ -485,28 +485,28 @@ public:
         {
             // 1 keeps every picture a keyframe (what has been seen working on the headset).
             vr::EVRSettingsError err = vr::VRSettingsError_None;
-            const int intra = vr::VRSettings()->GetInt32("driver_unlink", "intra_only", &err);
-            int qp = vr::VRSettings()->GetInt32("driver_unlink", "min_qp");
+            const int intra = vr::VRSettings()->GetInt32("driver_openlink", "intra_only", &err);
+            int qp = vr::VRSettings()->GetInt32("driver_openlink", "min_qp");
             if (qp < 0 || qp > 51) qp = 36;
             display_->set_encoder_options(err != vr::VRSettingsError_None || intra != 0, uint32_t(qp));
         }
         if (!display_->Prepare()) {
-            log("Unlink display preparation failed.");
+            log("OpenLink display preparation failed.");
             display_.reset();
             link_.stop();
             return vr::VRInitError_Driver_Failed;
         }
         headset_.set_direct(display_.get());
 #endif
-        if (!vr::VRServerDriverHost()->TrackedDeviceAdded("unlink-hmd", vr::TrackedDeviceClass_HMD, &headset_)) {
-            log("Unlink headset registration failed.");
+        if (!vr::VRServerDriverHost()->TrackedDeviceAdded("openlink-hmd", vr::TrackedDeviceClass_HMD, &headset_)) {
+            log("OpenLink headset registration failed.");
             return vr::VRInitError_Driver_Failed;
         }
-        vr::VRServerDriverHost()->TrackedDeviceAdded("unlink-controller-left", vr::TrackedDeviceClass_Controller, &left_);
-        vr::VRServerDriverHost()->TrackedDeviceAdded("unlink-controller-right", vr::TrackedDeviceClass_Controller, &right_);
+        vr::VRServerDriverHost()->TrackedDeviceAdded("openlink-controller-left", vr::TrackedDeviceClass_Controller, &left_);
+        vr::VRServerDriverHost()->TrackedDeviceAdded("openlink-controller-right", vr::TrackedDeviceClass_Controller, &right_);
         running_ = true;
         pose_thread_ = std::thread(&Provider::pose_loop, this);
-        log("Unlink provider loaded.");
+        log("OpenLink provider loaded.");
         return vr::VRInitError_None;
     }
 
@@ -662,7 +662,7 @@ private:
 
     static float setting_float(const char* key, float fallback, float lo, float hi) {
         vr::EVRSettingsError err = vr::VRSettingsError_None;
-        const float v = vr::VRSettings()->GetFloat("driver_unlink", key, &err);
+        const float v = vr::VRSettings()->GetFloat("driver_openlink", key, &err);
         return err == vr::VRSettingsError_None && std::isfinite(v) && v >= lo && v <= hi ? v : fallback;
     }
 
@@ -692,7 +692,7 @@ private:
                 floor_seen_ = snap.floor_revision;
                 floor_offset_ = -snap.floor_y;
                 char line[96];
-                std::snprintf(line, sizeof(line), "Unlink floor from the headset: %.3f m below the tracking origin.", double(snap.floor_y));
+                std::snprintf(line, sizeof(line), "OpenLink floor from the headset: %.3f m below the tracking origin.", double(snap.floor_y));
                 log(line);
             }
             const uint64_t now = steady_ns();
@@ -700,7 +700,7 @@ private:
             if (fresh && (!have || snap.tracking.sequence != last_sequence)) {
                 if (lost && lost_at) {
                     char line[96];
-                    std::snprintf(line, sizeof(line), "Unlink tracking restored after %.1f s.", double(now - lost_at) / 1e9 + double(kStaleNs) / 1e9);
+                    std::snprintf(line, sizeof(line), "OpenLink tracking restored after %.1f s.", double(now - lost_at) / 1e9 + double(kStaleNs) / 1e9);
                     log(line);
                     lost_at = 0;
                 }
@@ -746,7 +746,7 @@ private:
                 std::lock_guard<std::mutex> lock(head_mutex_);
                 head_ = {};
                 history_.clear();
-                log("Unlink tracking lost.");
+                log("OpenLink tracking lost.");
             }
 #ifdef _WIN32
             LARGE_INTEGER due;
@@ -821,7 +821,7 @@ private:
         const auto s = display_->stats();
         char line[384];
         std::snprintf(line, sizeof(line),
-                      "Unlink link=%s state=%u present=%llu copied=%llu encoded=%llu sent=%llu dropped=%llu "
+                      "OpenLink link=%s state=%u present=%llu copied=%llu encoded=%llu sent=%llu dropped=%llu "
                       "failed=%llu bytes=%llu size=%ux%u format=%u pose_exact=%llu pose_close=%llu pose_estimated=%llu",
                       link_.connected() ? "up" : "down", unsigned(link_.state()),
                       (unsigned long long)s.presents, (unsigned long long)s.copied,
@@ -862,12 +862,12 @@ Provider provider;
 }  // namespace
 
 #ifdef _WIN32
-#define UNLINK_EXPORT extern "C" __declspec(dllexport)
+#define OPENLINK_EXPORT extern "C" __declspec(dllexport)
 #else
-#define UNLINK_EXPORT extern "C" __attribute__((visibility("default")))
+#define OPENLINK_EXPORT extern "C" __attribute__((visibility("default")))
 #endif
 
-UNLINK_EXPORT void* HmdDriverFactory(const char* name, int* error) {
+OPENLINK_EXPORT void* HmdDriverFactory(const char* name, int* error) {
     if (name && std::strcmp(name, vr::IServerTrackedDeviceProvider_Version) == 0) return &provider;
     if (error) *error = vr::VRInitError_Init_InterfaceNotFound;
     return nullptr;

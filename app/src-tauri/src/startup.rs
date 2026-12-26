@@ -7,12 +7,12 @@ pub fn set(enabled: bool) -> Result<(), String> {
         let key = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
         let status = if enabled {
             Command::new("reg")
-                .args(["add", key, "/v", "Unlink", "/t", "REG_SZ", "/f", "/d"])
+                .args(["add", key, "/v", "OpenLink", "/t", "REG_SZ", "/f", "/d"])
                 .arg(format!("\"{}\"", exe.display()))
                 .status()
         } else {
             Command::new("reg")
-                .args(["delete", key, "/v", "Unlink", "/f"])
+                .args(["delete", key, "/v", "OpenLink", "/f"])
                 .status()
         }
         .map_err(|e| e.to_string())?;
@@ -29,11 +29,11 @@ pub fn set(enabled: bool) -> Result<(), String> {
                 std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config"))
             })
             .ok_or("cannot locate the autostart folder")?;
-        let file = home.join("autostart").join("unlink.desktop");
+        let file = home.join("autostart").join("openlink.desktop");
         if enabled {
             std::fs::create_dir_all(file.parent().unwrap_or(&home)).map_err(|e| e.to_string())?;
             let text = format!(
-                "[Desktop Entry]\nType=Application\nName=Unlink\nExec=\"{}\"\nX-GNOME-Autostart-enabled=true\n",
+                "[Desktop Entry]\nType=Application\nName=OpenLink\nExec=\"{}\"\nX-GNOME-Autostart-enabled=true\n",
                 exe.display()
             );
             std::fs::write(&file, text).map_err(|e| e.to_string())

@@ -1,4 +1,4 @@
-# Unlink — Protocol 08: The dual-socket split-TLS pairing transport (ROOT CAUSE)
+# OpenLink — Protocol 08: The dual-socket split-TLS pairing transport (ROOT CAUSE)
 
 Network addresses shown for individual devices are documentation examples.
 
@@ -100,7 +100,7 @@ must accept BOTH sockets and correlate them; ignore/handle the 1-byte 0x00 keepa
 
 ## Implementation status (scratch/split_server.py, gitignored)
 Full custom split-socket TLS 1.2 server implemented in Python (cryptography primitives):
-- mDNS responder (advertises Unlink, ephemeral port).
+- mDNS responder (advertises OpenLink, ephemeral port).
 - Accept TWO sockets per Quest IP; the one whose first byte is 0x16 = client socket B,
   the silent one = server socket A.
 - Read ClientHello on B; send ServerHello(0x009d)+Certificate(CN=localhost)+CertificateRequest

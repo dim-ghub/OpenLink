@@ -1,11 +1,11 @@
-# Unlink — Protocol 12: how the official client sets up refresh rate, resolution and bit rate
+# OpenLink — Protocol 12: how the official client sets up refresh rate, resolution and bit rate
 
 Scope: what the plaintext startup of the raw streaming connection says about frame rate,
 picture size and bit rate, and what it does not. Source: a comparison of three official Air
 Link sessions (two at the default 72 Hz, one at 120 Hz with a 5408x2912 encode size and a
 200 Mb/s bit-rate setting) and the strings of the official PC plugin. No captured bytes are
 stored here, only field layouts and small constants. Everything is research from captures,
-not a hardware test of Unlink.
+not a hardware test of OpenLink.
 
 Confidence: **[V]** the value changes with the setting between captures; **[I]** inferred
 from values, strings or structure; **[?]** unknown.
@@ -82,7 +82,7 @@ Identical in all three captures except one field:
 | ptr 2 | text `TCP` | transport |
 | ptr 3 | `[0, 2]` | |
 
-`unlink-proto` already sends exactly this message but with the constant 72
+`openlink-proto` already sends exactly this message but with the constant 72
 (`launch::build_stream_ok`). That is the whole reason the headset never leaves 72 Hz.
 
 ### Headset `Ack` (type 3), the reply to `OK`
@@ -110,7 +110,7 @@ confirms the intersection. What the captures add:
 | 120 Hz (firmware build 210) | `[2, 5, 4, 3, 6, 1]` | `[1, 3, 4, 5, 6, 2]` | `[1, 3, 4, 5, 6, 2]` |
 
 So the set follows the firmware and plugin versions, not the refresh rate; ids 3 to 6 are
-newer capabilities. Unlink offers `[1, 2]` and the headset accepted it; there is no
+newer capabilities. OpenLink offers `[1, 2]` and the headset accepted it; there is no
 evidence that 120 Hz needs 3 to 6. If a hardware run at 120 Hz fails for no visible reason,
 offer the longer list as an experiment, but do not claim capabilities nothing implements.
 
@@ -148,7 +148,7 @@ The vertex and index frames that follow are byte-identical in all three (checked
 - `mesh_id` is 1000 or 1001; it is the id the picture metadata (offset 16) refers to. Not a
   setting.
 
-Unlink currently writes one pair twice with the actual picture size. That has worked at
+OpenLink currently writes one pair twice with the actual picture size. That has worked at
 1920x1088, which says nothing about 5408x2912.
 
 ## Pictures on `SLICE0` (channel 10)
@@ -231,7 +231,7 @@ What would work, in increasing order of intrusion:
 
 Everything below is a proposal; none is implemented or tested on a headset.
 
-### `unlink-proto`
+### `openlink-proto`
 
 1. `launch::build_stream_ok(refresh_hz)`: write the refresh rate at `u64` @16, keep 72 as the
    named default. Add a golden test that the byte moves and everything else stays.
@@ -335,7 +335,7 @@ Looked at, at and around 25.2 s (the only event) and over the whole capture:
      frame is X seconds, streaming loop to first ... Y" (3.57/2.82 s, 9.31/8.31 s and
      10.94/10.18 s in the three captures), so they are startup times. **[V]**
    - PC to headset on `0x02`: four 36-byte frames at startup, types 12, 15, 17, 19 with one
-     value word each (2, 1, 0, 2), the same in every capture. Unlink does not send them; the
+     value word each (2, 1, 0, 2), the same in every capture. OpenLink does not send them; the
      headset ran fine without. Meaning unknown.
 2. **Topic `0x21` (logging), headset to PC, plaintext**: the headset's log as binary records
    with embedded text. Lines that matter for tuning, every 5 s:
@@ -387,16 +387,16 @@ setting change moves the u64.
 
 ### What could be built without hardware
 
-1. **`unlink-proto`: read the Ack** (`launch::read_ack`: refresh, the two doubles, the u64) and
+1. **`openlink-proto`: read the Ack** (`launch::read_ack`: refresh, the two doubles, the u64) and
    log it once; compare the refresh with the one sent in `OK`. Pure parsing with a golden
    test built from a hand-assembled message (no captured bytes).
-2. **`unlink-proto`: statistics and log decoders**: `linkstats` for topic `0x02` (type `0x17`
+2. **`openlink-proto`: statistics and log decoders**: `linkstats` for topic `0x02` (type `0x17`
    and `0x12` as above, unknown types skipped) and a log extractor for topic `0x21` that pulls
    printable runs and parses the `Glitches / Deadline / Transmission / Prediction Delta`
    line and the `Startup time` line. Tests with synthetic frames. Output through the existing
    `--show-tracking` style flag and the driver-link state message, so the driver's
    performance panel can show headset-side transmission time and glitches (real numbers
-   no hardware test of Unlink is needed to decode, only to confirm the format on our own
+   no hardware test of OpenLink is needed to decode, only to confirm the format on our own
    stream).
 3. **A bit-rate controller on those numbers** is the closest thing to the official
    "dynamic" mode: lower the target when Glitches rises or Transmission exceeds about half
@@ -496,7 +496,7 @@ the constant y and ignoring x/z.
    message that lists the service's method hashes and carries the per-session object handle),
    then send a kind-2 call on that handle for method `be3bd83e` with the 8-byte body above
    (counter field as the PC's calls use it). The reply body is the polygon.
-2. `unlink-proto::ripc`: add `parse_boundary(body) -> Boundary { floor_y, points }` that
+2. `openlink-proto::ripc`: add `parse_boundary(body) -> Boundary { floor_y, points }` that
    checks the 11-byte header and type hash, reads N from the length, and rejects the message
    unless every y equals the first (so a layout surprise gives an error, not a wrong floor).
    Golden test from a hand-assembled body.
@@ -669,7 +669,7 @@ unsolicited call by this implementation has been tried on a headset.
 ## Fifth pass: the start burst, byte for byte
 
 Everything the PC sends on topic 0x1f between the two startup messages (already in
-`unlink-proto::ripc`) and the first call: the **bind**, **lookup #1**, **lookup #2** and the
+`openlink-proto::ripc`) and the first call: the **bind**, **lookup #1**, **lookup #2** and the
 **kind-17 stamp**. Frame and header layout is as in the fourth pass. **How checked**: a small
 builder written from the fields below reproduces these four messages **byte for byte** in all
 three captures that have them (one 0x3e/32-byte-header plugin, two 0x36/28-byte-header

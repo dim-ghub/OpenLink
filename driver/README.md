@@ -1,6 +1,6 @@
-# Unlink SteamVR driver (C++)
+# OpenLink SteamVR driver (C++)
 
-The OpenVR side of Unlink. It owns the SteamVR device model (headset, two controllers, input
+The OpenVR side of OpenLink. It owns the SteamVR device model (headset, two controllers, input
 components, haptics, a virtual display) and talks to the Rust server over the loopback driver
 link described in [`docs/driver-link.md`](../docs/driver-link.md). It has no network protocol of
 its own: pairing, the headset session, encryption and tracking decode all live in the server.
@@ -13,7 +13,7 @@ never run against a headset.**
 | piece | state |
 |---|---|
 | `link/link_codec.h`: wire codec | tested against the golden vectors in `docs/driver-link.md` |
-| `link/link_client.*`: socket client | tested against the real Rust listener (`tests/interop_client.cpp` with `crates/unlink-server/tests/cpp_interop.rs`) |
+| `link/link_client.*`: socket client | tested against the real Rust listener (`tests/interop_client.cpp` with `crates/openlink-server/tests/cpp_interop.rs`) |
 | `device/pose_math.h`: pose and button mapping | unit tested |
 | `driver.cpp`: provider, HMD, controllers, display redirect | compiles; not run in SteamVR |
 | `video/virtual_display.*`: capture ring, pacing, frame send | compiles; not run |
@@ -36,7 +36,7 @@ Needs Windows with Visual Studio (C++ workload). From the repository root:
 
 ```powershell
 pwsh scripts/build-driver.ps1                       # build and run the unit tests
-pwsh scripts/build-driver.ps1 -Install <dir>        # also lay out <dir>/unlink for SteamVR
+pwsh scripts/build-driver.ps1 -Install <dir>        # also lay out <dir>/openlink for SteamVR
 ```
 
 On Linux (needs CMake, a C++17 compiler, Vulkan and libva headers):
@@ -44,15 +44,15 @@ On Linux (needs CMake, a C++17 compiler, Vulkan and libva headers):
 ```bash
 cmake -S driver -B target/driver-linux -DCMAKE_BUILD_TYPE=Release
 cmake --build target/driver-linux && ctest --test-dir target/driver-linux
-cmake --install target/driver-linux --prefix <dir>   # lays out <dir>/unlink (bin/linux64)
-~/.local/share/Steam/steamapps/common/SteamVR/bin/vrpathreg.sh adddriver <dir>/unlink
+cmake --install target/driver-linux --prefix <dir>   # lays out <dir>/openlink (bin/linux64)
+~/.local/share/Steam/steamapps/common/SteamVR/bin/vrpathreg.sh adddriver <dir>/openlink
 ```
 
 Interop with the real server (opt-in, needs the built `interop_client.exe`):
 
 ```powershell
-$env:UNLINK_CPP_INTEROP_EXE = "<build dir>\interop_client.exe"
-cargo test -p unlink-server --test cpp_interop -- --ignored
+$env:OPENLINK_CPP_INTEROP_EXE = "<build dir>\interop_client.exe"
+cargo test -p openlink-server --test cpp_interop -- --ignored
 ```
 
 ## Settings
@@ -77,7 +77,7 @@ Edit `resources/settings/default.vrsettings` in the installed driver folder (res
 
 The defaults are the quality settings. For the old safe low-resolution mode use `eye_width` 960, `eye_height` 1088, `intra_only` 1, `min_qp` 36.
 
-The driver logs `Unlink input <hand> pressed=0x...` to SteamVR's `vrserver` log whenever a hand's
+The driver logs `OpenLink input <hand> pressed=0x...` to SteamVR's `vrserver` log whenever a hand's
 pressed bits change; use it to find a button's bit.
 
 ## First SteamVR load test
@@ -86,10 +86,10 @@ This is the first time the driver meets SteamVR, so expect problems. Registering
 your SteamVR configuration, so do it yourself and undo it afterwards.
 
 1. Build the package: `pwsh scripts/build-driver.ps1 -Install target/driver-package`.
-2. Pair once with `unlink pair` if you have not (a stored pairing is needed for `run`).
-3. Start the server: `unlink run --driver-link --show-tracking`. It writes a small token file
-   (per user, in `%LOCALAPPDATA%\Unlink`) that tells the driver a server exists.
-4. Register: `vrpathreg adddriver <full path>\target\driver-package\unlink`
+2. Pair once with `openlink pair` if you have not (a stored pairing is needed for `run`).
+3. Start the server: `openlink run --driver-link --show-tracking`. It writes a small token file
+   (per user, in `%LOCALAPPDATA%\OpenLink`) that tells the driver a server exists.
+4. Register: `vrpathreg adddriver <full path>\target\driver-package\openlink`
    (`vrpathreg` is in SteamVR's `bin\win64` folder). Undo with `vrpathreg removedriver <same path>`.
 5. Start SteamVR and put the headset on. Look at SteamVR's `vrserver` log for lines from the
    driver, and at the server's stderr for the driver connecting and frames arriving.

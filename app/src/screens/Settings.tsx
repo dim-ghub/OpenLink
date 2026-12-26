@@ -139,13 +139,13 @@ export function Settings({ snapshot }: { snapshot: Snapshot }) {
   return (
     <div className="page settings">
       <h1 className="h1">Settings</h1>
-      <p className="muted">Make Unlink feel right for your PC and your headset.</p>
+      <p className="muted">Make OpenLink feel right for your PC and your headset.</p>
       <div className="settings-cols">
         <div className="settings-col main">
           <h2 className="h2">General</h2>
           <div className="panel prefs general">
-            <Toggle label="Start with your PC" note="Keep Unlink ready when you sign in." checked={s.launchAtStartup} onChange={(v) => save({ launchAtStartup: v })} />
-            <Toggle label="Wait for my headset" note="Listen for the paired Quest whenever Unlink is open." checked={s.autoListen} onChange={(v) => save({ autoListen: v })} />
+            <Toggle label="Start with your PC" note="Keep OpenLink ready when you sign in." checked={s.launchAtStartup} onChange={(v) => save({ launchAtStartup: v })} />
+            <Toggle label="Wait for my headset" note="Listen for the paired Quest whenever OpenLink is open." checked={s.autoListen} onChange={(v) => save({ autoListen: v })} />
             <Toggle label="Headset audio" note="Play PC sound on the headset (needs the optional USB audio driver)." checked={s.audio} onChange={(v) => save({ audio: v })} />
             <Toggle label="Headset microphone" note="Use the headset microphone on this PC." checked={s.microphone} onChange={(v) => save({ microphone: v })} />
           </div>
@@ -190,7 +190,7 @@ export function Settings({ snapshot }: { snapshot: Snapshot }) {
         </div>
 
         <div className="settings-col side">
-          <h2 className="h2">About Unlink</h2>
+          <h2 className="h2">About OpenLink</h2>
           <div className="panel about-card">
             <h3 className="h2">PC VR, without the extra app.</h3>
             <p className="body">An open-source PC VR server for Meta Quest that speaks the Air Link protocol.</p>

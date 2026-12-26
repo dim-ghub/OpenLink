@@ -62,7 +62,7 @@ function Main() {
     return error ? (
       <div className="fallback" role="alert">
         <Icon name="warning" />
-        <h1 className="h2">Unlink isn’t responding</h1>
+        <h1 className="h2">OpenLink isn’t responding</h1>
         <p className="body">The app couldn’t reach its background service.</p>
         <Button variant="dark" icon="refresh" onClick={() => void run(async () => {})}>Try again</Button>
       </div>

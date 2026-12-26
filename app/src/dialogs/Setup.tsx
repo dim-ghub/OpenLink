@@ -136,12 +136,12 @@ export function Setup({ snapshot, from, onClose }: { snapshot: Snapshot; from: s
               : !view.steamvrFound
                 ? "Waiting for SteamVR."
                 : !view.driverBundled
-                  ? "The driver files are missing from this installation. Reinstall Unlink."
+                  ? "The driver files are missing from this installation. Reinstall OpenLink."
                   : "Installing…";
       const fwLook: Look = view.firewall ? "done" : tasks.firewall === "running" ? "working" : tasks.firewall === "failed" ? "attention" : "idle";
       body = (
         <>
-          <p className="dialog-text">Unlink installs what it needs by itself. If something needs you, it says so here.</p>
+          <p className="dialog-text">OpenLink installs what it needs by itself. If something needs you, it says so here.</p>
           <div className="checks-list">
             <Row
               look={view.steamvrFound ? "done" : "attention"}
@@ -155,7 +155,7 @@ export function Setup({ snapshot, from, onClose }: { snapshot: Snapshot; from: s
             />
             <Row
               look={driverLook}
-              label="Unlink driver for SteamVR"
+              label="OpenLink driver for SteamVR"
               note={driverNote}
               action={
                 view.driverSupported && !view.driverRegistered && tasks.driver === "failed" ? (
@@ -189,7 +189,7 @@ export function Setup({ snapshot, from, onClose }: { snapshot: Snapshot; from: s
                   ? "Ready."
                   : view.audio === "unsupported"
                     ? "Not available on this system yet."
-                    : "To hear games and use the microphone, install the free usbip-win2 driver: open the page, download the installer and run it. Unlink never installs drivers behind your back."
+                    : "To hear games and use the microphone, install the free usbip-win2 driver: open the page, download the installer and run it. OpenLink never installs drivers behind your back."
               }
               action={
                 view.audio !== "ready" && view.audio !== "unsupported" ? (
@@ -216,13 +216,13 @@ export function Setup({ snapshot, from, onClose }: { snapshot: Snapshot; from: s
     body = (
       <>
         <p className="dialog-text">Press Start pairing. Then, on your Quest, open Quick Settings → Quest Link (Air Link), choose this PC and select Pair. A code appears on both screens.</p>
-        <DialogInfo>This PC only shows up in the headset’s list while Unlink is waiting.</DialogInfo>
+        <DialogInfo>This PC only shows up in the headset’s list while OpenLink is waiting.</DialogInfo>
       </>
     );
   }
 
   return (
-    <Dialog label="Set up Unlink" onDismiss={onClose}>
+    <Dialog label="Set up OpenLink" onDismiss={onClose}>
       <div className="dialog-content" style={{ paddingBottom: 0 }}>
         <div className="steps" role="progressbar" aria-valuemin={1} aria-valuemax={3} aria-valuenow={n}>
           {TITLES.map((s, i) => (

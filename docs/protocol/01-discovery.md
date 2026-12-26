@@ -1,4 +1,4 @@
-# Unlink â€” Protocol 01: Discovery / mDNS (Step 2)
+# OpenLink â€” Protocol 01: Discovery / mDNS (Step 2)
 
 Network addresses shown for individual devices are documentation examples.
 
@@ -62,11 +62,11 @@ Official TTLs observed: SRV/TXT 4500s, A 60s (use a short TTL for new sessions p
 
 ## What our mDNS responder must emit (byte-for-byte fields that matter)
 - Service `_oculusal_sp_v2._tcp.local` (and `_oculusal_sp._tcp.local`)
-- PTR instance `Unlink._oculusal_sp_v2._tcp.local` (instance label = `Unlink`, never the PC hostname; task 4)
-- SRV priority 0, weight 0, port <our listening port>, target `unlink.local` (never the PC hostname; task 4)
+- PTR instance `OpenLink._oculusal_sp_v2._tcp.local` (instance label = `OpenLink`, never the PC hostname; task 4)
+- SRV priority 0, weight 0, port <our listening port>, target `openlink.local` (never the PC hostname; task 4)
 - TXT empty (data length 0), TTL 4500
-- A record `unlink.local` → `<our IPv4>`, TTL 60
-- NSEC record: `unlink.local` → next=`unlink.local`, bitmap=AAAA, TTL 60
+- A record `openlink.local` → `<our IPv4>`, TTL 60
+- NSEC record: `openlink.local` → next=`openlink.local`, bitmap=AAAA, TTL 60
 - Multicast to 224.0.0.251:5353, IP TTL=1, cache-flush bit clear (class 0x0001), source port 5353
 - Record order: question, PTR(answer), SRV, TXT, A, NSEC (additional)
 - Bind the mDNS socket to `0.0.0.0:5353` with `SO_REUSEADDR` (Windows: `svchost` and `steamwebhelper` already hold `0.0.0.0:5353`; `SO_REUSEADDR` allows sharing), then `IP_ADD_MEMBERSHIP` for `224.0.0.251` on the Ethernet IP (`<our IPv4>`), set `IP_MULTICAST_IF` to that IP, set `IP_MULTICAST_TTL=1`, loopback off. This lets the socket receive multicast queries sent to `224.0.0.251:5353` on our interface. A specific-interface bind (earlier approach) does NOT receive multicast on Windows.
@@ -79,7 +79,7 @@ Official TTLs observed: SRV/TXT 4500s, A 60s (use a short TTL for new sessions p
 - Exact TXT semantics: empty here; is any key required later? (carry into pairing step)
 - Whether the Quest connects to the SRV-advertised port or a separate pairing port â€” resolve in 02-pairing (pairing_code_01 showed PC port 52359).
 
-## Task 1 — Live-test packet analysis (unlink_live_01.pcapng)
+## Task 1 — Live-test packet analysis (openlink_live_01.pcapng)
 Endpoints: PC `<PC_HOST>` = `192.0.2.10`, Quest `<QUEST_HOST>` = `192.0.2.20` (placeholders per rule A; real LAN IPs differ per capture).
 
 Every packet the Quest sent to our PC's IP or to the mDNS group, in capture order:
@@ -142,11 +142,11 @@ Official mDNS response (frame 47, PC `<PC_HOST>`=`192.0.2.10` → Quest) vs our 
 | Record order | PTR, SRV, TXT, A, NSEC | PTR, SRV, TXT, A, NSEC | yes |
 
 Intentional differences from official (by design, rule D / task 4):
-- Instance label: `Unlink` (never the PC hostname; official used the PC's display name `<PC_INSTANCE>`).
-- SRV target: `unlink.local` (never the PC hostname).
+- Instance label: `OpenLink` (never the PC hostname; official used the PC's display name `<PC_INSTANCE>`).
+- SRV target: `openlink.local` (never the PC hostname).
 - Advertised port: ephemeral (port 0 → read back), different every session (official port also differs per capture: 51359 vs 52359).
 
-## Task 4 — Second-entry mDNS analysis (live test 2, unlink_live_02.pcapng)
+## Task 4 — Second-entry mDNS analysis (live test 2, openlink_live_02.pcapng)
 
 The Quest listed a second entry ("the real PC") while our server ran, and it disappeared when our server stopped. Clicking it deselected instantly. Analysis of every mDNS packet in the capture:
 
@@ -154,17 +154,17 @@ The Quest listed a second entry ("the real PC") while our server ran, and it dis
 
 | Source | Service(s) answered | Hostname(s) advertised |
 |--------|---------------------|------------------------|
-| our PC `192.0.2.10` | `_oculusal_sp_v2._tcp.local`, `_oculusal_sp._tcp.local` | `Unlink` / `unlink.local` ONLY |
+| our PC `192.0.2.10` | `_oculusal_sp_v2._tcp.local`, `_oculusal_sp._tcp.local` | `OpenLink` / `openlink.local` ONLY |
 | Quest `192.0.2.20` | its own reverse DNS + `Android.local` | `Android.local` (its own) |
 | `.20`, `.31`, `.15`, `.168`, `.240` | cast/companion-link/device-info services | other cast/speaker devices, NOT Air Link |
 
 **Key findings:**
 1. **Our PC (`192.0.2.10`) is the ONLY mDNS responder for `_oculusal_sp_v2._tcp.local`.** No other source in the capture answers that service (verified: zero mDNS responses with `_oculusal` from any `ip.src != 192.0.2.10`).
-2. **Our PC advertises ONLY `Unlink`/`unlink.local`.** It never advertises the real PC hostname in mDNS — confirmed by scanning every mDNS response from our PC for any hostname label other than `unlink.local` (zero hits). No identifier leak.
+2. **Our PC advertises ONLY `OpenLink`/`openlink.local`.** It never advertises the real PC hostname in mDNS — confirmed by scanning every mDNS response from our PC for any hostname label other than `openlink.local` (zero hits). No identifier leak.
 3. **The Quest's mDNS queries are ONLY for `_oculusal_sp_v2._tcp.local` (+ `_oculusal_sp._tcp.local`).** The Quest never queries the real PC's hostname or service via mDNS.
-4. **Windows' mDNS service (svchost/DNS Client) does NOT answer Air Link queries.** `svchost` (process) and `steamwebhelper` (process) hold UDP `0.0.0.0:5353`, but neither answers `_oculusal_sp_v2._tcp.local` — only our server does (it advertises `Unlink`, not the real PC hostname).
+4. **Windows' mDNS service (svchost/DNS Client) does NOT answer Air Link queries.** `svchost` (process) and `steamwebhelper` (process) hold UDP `0.0.0.0:5353`, but neither answers `_oculusal_sp_v2._tcp.local` — only our server does (it advertises `OpenLink`, not the real PC hostname).
 
-**Conclusion:** The second entry ("the real PC") is **not** discovered via mDNS in this capture and is **not** advertised by our server or any other device. It is a **Quest-cached/remembered device** from a previous pairing with the official Meta Horizon app. The Quest shows remembered/paired devices in its Air Link list alongside newly-discovered ones. Clicking it "deselects instantly" because that cached PC is not actually advertising the Air Link service (no mDNS responder for it), so the connection cannot be established. It is unrelated to our server — our server only causes the "Unlink" entry to appear.
+**Conclusion:** The second entry ("the real PC") is **not** discovered via mDNS in this capture and is **not** advertised by our server or any other device. It is a **Quest-cached/remembered device** from a previous pairing with the official Meta Horizon app. The Quest shows remembered/paired devices in its Air Link list alongside newly-discovered ones. Clicking it "deselects instantly" because that cached PC is not actually advertising the Air Link service (no mDNS responder for it), so the connection cannot be established. It is unrelated to our server — our server only causes the "OpenLink" entry to appear.
 
 
 The first difference that mattered in the live test was **not a field value** — it was that our PC sent **no mDNS response at all** (port 5353 held by svchost/steamwebhelper), so the Quest never learned our port. Field values now match official; the remaining blocker is getting our responder to actually receive the Quest's multicast queries on Windows.
