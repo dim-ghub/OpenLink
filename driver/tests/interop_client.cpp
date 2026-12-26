@@ -1,9 +1,8 @@
 // Interop client for crates/unlink-server/tests/cpp_interop.rs: the real C++ LinkClient talks
 // to the real Rust listener. UNLINK_LINK_DIR (set by the Rust test) points at the token file.
-#include <windows.h>
-
 #include <chrono>
 #include <cstdio>
+#include <thread>
 
 #include "link/link_client.h"
 
@@ -13,7 +12,7 @@ template <class F>
 static bool wait_for(F&& pred, int ms) {
     for (int waited = 0; waited < ms; waited += 5) {
         if (pred()) return true;
-        Sleep(5);
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     return pred();
 }
