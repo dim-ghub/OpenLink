@@ -110,6 +110,18 @@ bool DmabufAllocator::init(Log sink) {
         }
     }
 
+    // The DRM render node of this GPU, so the video encoder opens the same one (a DMA-BUF from one
+    // GPU does not import into another's encoder).
+    if (std::any_of(have.begin(), have.end(), [](const VkExtensionProperties& p) {
+            return std::strcmp(p.extensionName, VK_EXT_PHYSICAL_DEVICE_DRM_EXTENSION_NAME) == 0;
+        })) {
+        VkPhysicalDeviceDrmPropertiesEXT drm{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRM_PROPERTIES_EXT};
+        VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2};
+        p2.pNext = &drm;
+        vkGetPhysicalDeviceProperties2(physical_, &p2);
+        if (drm.hasRender) render_node_ = "/dev/dri/renderD" + std::to_string(drm.renderMinor);
+    }
+
     const float priority = 1.f;
     VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     qci.queueFamilyIndex = family_;

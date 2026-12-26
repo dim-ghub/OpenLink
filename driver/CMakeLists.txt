@@ -62,6 +62,25 @@ if(NOT WIN32)
                  src/linux/hevc_headers.cpp src/linux/dmabuf_images.cpp)
   target_include_directories(vaapi_encoder_probe PRIVATE src)
   target_link_libraries(vaapi_encoder_probe PRIVATE Vulkan::Vulkan PkgConfig::LIBVA)
+  # The driver itself on Linux: SteamVR loads driver_unlink.so from <package>/bin/linux64. Direct
+  # mode with DMA-BUF images and VA-API encoding (docs/linux-driver.md). libva is found inside
+  # Steam's runtime container through its graphics-driver overrides.
+  add_library(driver_unlink SHARED
+    src/driver.cpp
+    src/link/link_client.cpp
+    src/linux/direct_display.cpp
+    src/linux/dmabuf_images.cpp
+    src/linux/vaapi_encoder.cpp
+    src/linux/hevc_headers.cpp)
+  target_include_directories(driver_unlink PRIVATE src)
+  target_include_directories(driver_unlink SYSTEM PRIVATE include)
+  target_link_libraries(driver_unlink PRIVATE Vulkan::Vulkan PkgConfig::LIBVA Threads::Threads)
+  set_target_properties(driver_unlink PROPERTIES PREFIX "" CXX_VISIBILITY_PRESET hidden)
+  target_link_options(driver_unlink PRIVATE -Wl,--no-undefined)
+  install(TARGETS driver_unlink LIBRARY DESTINATION unlink/bin/linux64)
+  # The manifest without the display redirect: Linux uses direct mode on the headset device.
+  install(DIRECTORY manifest/ DESTINATION unlink PATTERN driver.vrdrivermanifest EXCLUDE)
+  install(FILES linux_manifest/driver.vrdrivermanifest DESTINATION unlink)
   install(TARGETS driver_unlink_probe LIBRARY DESTINATION unlink_probe/bin/linux64)
   install(DIRECTORY linux_probe/manifest/ DESTINATION unlink_probe)
 endif()

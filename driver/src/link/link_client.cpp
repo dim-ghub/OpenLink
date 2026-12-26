@@ -74,22 +74,29 @@ int hexval(char c) {
 }
 
 // Same rule as the server (`driver_link_io::default_dir`).
+// Same rule as the server (driver_link_io.rs `default_dir`). On Unix it is under the home
+// directory: vrserver runs in Steam's runtime container, which shares home but not /run/user.
 std::string link_file_path() {
+    std::string dir = env("UNLINK_LINK_DIR");
 #ifdef _WIN32
     const char sep = '\\';
-    const char* base = "LOCALAPPDATA";
-    const char* sub = "Unlink";
+    if (dir.empty()) {
+        dir = env("LOCALAPPDATA");
+        if (dir.empty()) return {};
+        dir += "\\Unlink";
+    }
 #else
     const char sep = '/';
-    const char* base = "XDG_RUNTIME_DIR";
-    const char* sub = "unlink";
-#endif
-    std::string dir = env("UNLINK_LINK_DIR");
     if (dir.empty()) {
-        dir = env(base);
-        if (dir.empty()) return {};
-        dir = dir + sep + sub;
+        dir = env("XDG_STATE_HOME");
+        if (dir.empty() || dir[0] != '/') {
+            dir = env("HOME");
+            if (dir.empty() || dir[0] != '/') return {};
+            dir += "/.local/state";
+        }
+        dir += "/unlink";
     }
+#endif
     return dir + sep + "driver-link.token";
 }
 
@@ -300,6 +307,9 @@ bool LinkClient::serve(uintptr_t sock, const LinkTarget& target) {
                     config = last_config_;
                     if (!config.empty()) outbox_.push_back(std::move(config));
                 }
+                // A new connection (possibly a restarted server) has none of the pictures sent
+                // before: the next one must be a keyframe, even if the encoder never saw the link drop.
+                keyframe_requested_ = true;
                 connected_ = true;
                 continue;
             }

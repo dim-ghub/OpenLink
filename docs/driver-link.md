@@ -27,7 +27,7 @@ token=<32 hex characters>
 ```
 
 The directory is `UNLINK_LINK_DIR` if set, else `%LOCALAPPDATA%\Unlink` (Windows) or
-`$XDG_RUNTIME_DIR/unlink` (Unix). On Unix the directory is created `0700` and the file `0600`;
+`$XDG_STATE_HOME/unlink`, else `~/.local/state/unlink` (Unix; not `$XDG_RUNTIME_DIR`, which SteamVR's container does not share). On Unix the directory is created `0700` and the file `0600`;
 on Windows the per-user directory's inherited ACL applies. The token is fresh per server run.
 The driver reads the file, connects, and sends `Hello` with the token; a wrong token, a wrong
 version or a second driver gets `Reject` and a closed connection. The token is a credential: it is

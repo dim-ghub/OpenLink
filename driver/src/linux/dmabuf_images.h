@@ -62,6 +62,8 @@ public:
     bool upload(const DmabufImage& image, const std::vector<uint8_t>& rgba);
 
     VkDevice device() const { return device_; }
+    // The GPU's DRM render node (/dev/dri/renderD...), or empty if Vulkan does not say.
+    const std::string& render_node() const { return render_node_; }
 
 private:
     void log(const std::string& s) const {
@@ -71,6 +73,7 @@ private:
     uint32_t memory_type(uint32_t bits, VkMemoryPropertyFlags want) const;
 
     Log log_;
+    std::string render_node_;
     VkInstance instance_ = VK_NULL_HANDLE;
     VkPhysicalDevice physical_ = VK_NULL_HANDLE;
     VkDevice device_ = VK_NULL_HANDLE;

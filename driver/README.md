@@ -28,7 +28,7 @@ Known gaps:
 - Haptics are forwarded to the server, which sends them to the headset (topic 0x07, newest request per hand, then a stop after the duration). Not yet tried on a headset with this code; legacy SteamVR pulses (zero amplitude in the prototype) may not vibrate.
 - The Meta button is intentionally not exposed to SteamVR; the left menu button is a candidate
   bit that has not been confirmed on hardware.
-- Windows only. A Linux driver (VA-API, Vulkan capture) is future work.
+- Linux: a separate display path (`src/linux/`, docs/linux-driver.md): direct mode with DMA-BUF images and VA-API HEVC (AMD/Intel; NVIDIA's VA-API cannot encode). Run in real SteamVR against a stand-in server on one AMD GPU; not yet on a headset.
 
 ## Build
 
@@ -37,6 +37,15 @@ Needs Windows with Visual Studio (C++ workload). From the repository root:
 ```powershell
 pwsh scripts/build-driver.ps1                       # build and run the unit tests
 pwsh scripts/build-driver.ps1 -Install <dir>        # also lay out <dir>/unlink for SteamVR
+```
+
+On Linux (needs CMake, a C++17 compiler, Vulkan and libva headers):
+
+```bash
+cmake -S driver -B target/driver-linux -DCMAKE_BUILD_TYPE=Release
+cmake --build target/driver-linux && ctest --test-dir target/driver-linux
+cmake --install target/driver-linux --prefix <dir>   # lays out <dir>/unlink (bin/linux64)
+~/.local/share/Steam/steamapps/common/SteamVR/bin/vrpathreg.sh adddriver <dir>/unlink
 ```
 
 Interop with the real server (opt-in, needs the built `interop_client.exe`):

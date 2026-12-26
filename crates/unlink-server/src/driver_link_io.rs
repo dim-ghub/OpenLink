@@ -33,6 +33,11 @@ pub enum LinkEvent {
 }
 
 /// Where the token file lives: `UNLINK_LINK_DIR`, else a per-user directory.
+///
+/// On Linux and other Unix systems this is under the home directory (`$XDG_STATE_HOME/unlink`,
+/// else `~/.local/state/unlink`), not `$XDG_RUNTIME_DIR`: SteamVR's server runs inside Steam's
+/// runtime container, which shares the home directory but gives `/run/user/<uid>` its own private
+/// copy, so the driver would never see the file there (docs/linux-driver.md).
 pub fn default_dir() -> Result<PathBuf, String> {
     if let Some(d) = std::env::var_os("UNLINK_LINK_DIR") {
         return Ok(PathBuf::from(d));
@@ -42,9 +47,23 @@ pub fn default_dir() -> Result<PathBuf, String> {
             .map(|d| PathBuf::from(d).join("Unlink"))
             .ok_or_else(|| "LOCALAPPDATA is not set; set UNLINK_LINK_DIR".into())
     } else {
-        std::env::var_os("XDG_RUNTIME_DIR")
-            .map(|d| PathBuf::from(d).join("unlink"))
-            .ok_or_else(|| "XDG_RUNTIME_DIR is not set; set UNLINK_LINK_DIR".into())
+        unix_state_dir(
+            std::env::var_os("XDG_STATE_HOME").map(PathBuf::from),
+            std::env::var_os("HOME").map(PathBuf::from),
+        )
+        .map(|d| d.join("unlink"))
+        .ok_or_else(|| "neither XDG_STATE_HOME nor HOME is set; set UNLINK_LINK_DIR".into())
+    }
+}
+
+/// The XDG state directory: `XDG_STATE_HOME` if it is an absolute path, else `HOME/.local/state`.
+/// The driver (`driver/src/link/link_client.cpp`) follows the same rule.
+fn unix_state_dir(state_home: Option<PathBuf>, home: Option<PathBuf>) -> Option<PathBuf> {
+    match state_home {
+        Some(d) if d.is_absolute() => Some(d),
+        _ => home
+            .filter(|h| h.is_absolute())
+            .map(|h| h.join(".local").join("state")),
     }
 }
 
@@ -324,4 +343,28 @@ fn serve(
     let _ = write_thread.join();
     let _ = stream.shutdown(std::net::Shutdown::Both);
     let _ = events.send(LinkEvent::Disconnected);
+}
+
+#[cfg(test)]
+mod dir_tests {
+    use std::path::PathBuf;
+
+    #[test]
+    fn unix_state_dir_follows_xdg_with_a_home_fallback() {
+        let home = Some(PathBuf::from("/h"));
+        assert_eq!(
+            super::unix_state_dir(Some(PathBuf::from("/s")), home.clone()),
+            Some(PathBuf::from("/s"))
+        );
+        // A relative XDG_STATE_HOME is invalid per the XDG spec and ignored.
+        assert_eq!(
+            super::unix_state_dir(Some(PathBuf::from("rel")), home.clone()),
+            Some(PathBuf::from("/h/.local/state"))
+        );
+        assert_eq!(
+            super::unix_state_dir(None, home),
+            Some(PathBuf::from("/h/.local/state"))
+        );
+        assert_eq!(super::unix_state_dir(None, None), None);
+    }
 }
