@@ -2,9 +2,15 @@
 // Unlink server (Rust) talks to the headset and this driver talks to the server over the
 // loopback driver link (docs/driver-link.md). Capture and GPU encoding live in video/.
 //
+// Windows: a display redirect device with a virtual display (Direct3D 11, Media Foundation).
+// Linux: the headset itself carries a direct-mode component (DMA-BUF images, VA-API); see
+// docs/linux-driver.md for why Linux cannot use the virtual display.
+//
 // Verification status: builds; the pure codec and pose math are unit tested. NOT yet loaded by
 // SteamVR with this code, and never run against the server or a headset.
+#ifdef _WIN32
 #include <Windows.h>
+#endif
 
 #include <atomic>
 #include <chrono>
@@ -19,8 +25,13 @@
 #include "device/pose_math.h"
 #include "link/link_client.h"
 #include "openvr_driver.h"
+#ifdef _WIN32
 #include "stats/stats_writer.h"
 #include "video/virtual_display.h"
+#else
+#include "linux/direct_display.h"
+#include "linux/ipc_resource_manager.h"
+#endif
 
 namespace {
 
@@ -30,6 +41,12 @@ using ulnk::link::LinkSnapshot;
 namespace dev = ulnk::device;
 
 constexpr uint64_t kStaleNs = 500'000'000ULL;  // tracking older than this is "lost"
+
+#ifdef _WIN32
+using Sink = ulnk::video::VirtualDisplay;
+#else
+using Sink = ulnk::linux_vr::DirectDisplay;
+#endif
 
 uint64_t steady_ns() {
     return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
@@ -177,16 +194,28 @@ public:
         p->SetFloatProperty(c, vr::Prop_DisplayFrequency_Float, float(g_fps));
         p->SetFloatProperty(c, vr::Prop_SecondsFromVsyncToPhotons_Float, g_photon_ms / 1000.f);
         p->SetBoolProperty(c, vr::Prop_IsOnDesktop_Bool, false);
+#ifndef _WIN32
+        // The compositor renders into images the driver hands it (direct mode).
+        p->SetBoolProperty(c, vr::Prop_HasDisplayComponent_Bool, true);
+        p->SetBoolProperty(c, vr::Prop_HasDriverDirectModeComponent_Bool, direct_ != nullptr);
+        p->SetBoolProperty(c, vr::Prop_HasVirtualDisplayComponent_Bool, false);
+#endif
         log("Unlink headset activated.");
         return vr::VRInitError_None;
     }
     void Deactivate() override { index_ = vr::k_unTrackedDeviceIndexInvalid; }
     void* GetComponent(const char* name) override {
-        return name && std::strcmp(name, vr::IVRDisplayComponent_Version) == 0 ? &display_ : nullptr;
+        if (!name) return nullptr;
+        if (std::strcmp(name, vr::IVRDisplayComponent_Version) == 0) return &display_;
+        if (direct_ && std::strcmp(name, vr::IVRDriverDirectModeComponent_Version) == 0) return direct_;
+        return nullptr;
     }
+    // Linux: the direct-mode component; set before the headset is added.
+    void set_direct(vr::IVRDriverDirectModeComponent* direct) { direct_ = direct; }
 
 private:
     Display display_;
+    vr::IVRDriverDirectModeComponent* direct_ = nullptr;
 };
 
 class Controller final : public Device {
@@ -311,6 +340,7 @@ private:
     float v_stick_x_ = 0, v_stick_y_ = 0, v_grip_ = 0, v_trigger_ = 0;
 };
 
+#ifdef _WIN32
 // The display redirect device only carries the virtual display component.
 class Redirect final : public vr::ITrackedDeviceServerDriver {
 public:
@@ -341,6 +371,7 @@ private:
     ulnk::video::VirtualDisplay& display_;
     uint64_t luid_;
 };
+#endif  // _WIN32
 
 // ---- Provider ------------------------------------------------------------------------
 
@@ -412,6 +443,7 @@ public:
         left_motion_.set_alpha(alpha);
         right_motion_.set_alpha(alpha);
         link_.start();
+#ifdef _WIN32
         display_ = std::make_unique<ulnk::video::VirtualDisplay>(
             link_, [this] { return frame_mark(); },
             [this](uint32_t mark, uint64_t age_ns) { return head_for_frame(mark, age_ns); }, fps, mbps * 1000, [](const char* m) { log(m); });
@@ -443,6 +475,29 @@ public:
         if (!vr::VRServerDriverHost()->TrackedDeviceAdded("unlink-display-redirect",
                                                          vr::TrackedDeviceClass_DisplayRedirect, redirect_.get()))
             log("Unlink display redirect registration failed.");
+#else
+        display_ = std::make_unique<ulnk::linux_vr::DirectDisplay>(
+            link_,
+            [this](const vr::HmdMatrix34_t& render, bool have, uint64_t age_ns) {
+                return head_for_render(render, have, age_ns);
+            },
+            2 * g_eye_w, g_eye_h, fps, mbps * 1000, [](const char* m) { log(m); });
+        {
+            // 1 keeps every picture a keyframe (what has been seen working on the headset).
+            vr::EVRSettingsError err = vr::VRSettingsError_None;
+            const int intra = vr::VRSettings()->GetInt32("driver_unlink", "intra_only", &err);
+            int qp = vr::VRSettings()->GetInt32("driver_unlink", "min_qp");
+            if (qp < 0 || qp > 51) qp = 36;
+            display_->set_encoder_options(err != vr::VRSettingsError_None || intra != 0, uint32_t(qp));
+        }
+        if (!display_->Prepare()) {
+            log("Unlink display preparation failed.");
+            display_.reset();
+            link_.stop();
+            return vr::VRInitError_Driver_Failed;
+        }
+        headset_.set_direct(display_.get());
+#endif
         if (!vr::VRServerDriverHost()->TrackedDeviceAdded("unlink-hmd", vr::TrackedDeviceClass_HMD, &headset_)) {
             log("Unlink headset registration failed.");
             return vr::VRInitError_Driver_Failed;
@@ -458,13 +513,22 @@ public:
     void Cleanup() override {
         running_ = false;
         if (pose_thread_.joinable()) pose_thread_.join();
+#ifdef _WIN32
         redirect_.reset();
         display_.reset();
         stats_.stop();
+#else
+        display_.reset();
+#endif
         link_.stop();
         VR_CLEANUP_SERVER_DRIVER_CONTEXT();
     }
+#ifdef _WIN32
     const char* const* GetInterfaceVersions() override { return vr::k_InterfaceVersions; }
+#else
+    // Declares the IPC resource manager version the direct-mode images need.
+    const char* const* GetInterfaceVersions() override { return ulnk::linux_vr::interface_versions(); }
+#endif
 
     void RunFrame() override {
         vr::VREvent_t event{};
@@ -481,13 +545,16 @@ public:
             link_.send_haptic(msg);
         }
         report();
+#ifdef _WIN32
         publish_stats();
+#endif
     }
     bool ShouldBlockStandbyMode() override { return false; }
     void EnterStandby() override {}
     void LeaveStandby() override {}
 
 private:
+#ifdef _WIN32
     // The newest frame timing entry, noted when a picture reaches Present() (0: none).
     uint32_t frame_mark() {
         vr::Compositor_FrameTiming timing{};
@@ -529,13 +596,25 @@ private:
         vr::Compositor_FrameTiming timing{};
         const int64_t entered = int64_t(steady_ns() - extra_age_ns);
         const bool have_timing = mark != 0 && timing_after(mark, entered, timing);
-        extra_age_ns = steady_ns() - uint64_t(entered);
+        return head_from_render(have_timing ? &timing.m_HmdPose.mDeviceToAbsoluteTracking : nullptr, entered);
+    }
+#else
+    // Linux: the compositor names the head pose it rendered each layer with (SubmitLayer).
+    ulnk::link::HeadEntry head_for_render(const vr::HmdMatrix34_t& render, bool have, uint64_t age_ns) {
+        return head_from_render(have && exact_pose_ ? &render : nullptr, int64_t(steady_ns() - age_ns));
+    }
+#endif
+
+    // `render`: the head pose SteamVR rendered the picture with, if known; `entered`: when the
+    // picture reached the driver. RenderMatch turns the pose back into the headset sample it came from.
+    ulnk::link::HeadEntry head_from_render(const vr::HmdMatrix34_t* render, int64_t entered) {
+        const uint64_t extra_age_ns = steady_ns() - uint64_t(entered);
         std::lock_guard<std::mutex> lock(head_mutex_);
-        if (have_timing && head_.valid) {
+        if (render && head_.valid) {
             const int64_t now = int64_t(steady_ns());
             const int64_t expected = entered - 4'000'000;
             ulnk::link::HeadEntry rendered;
-            switch (match_.match(history_, timing.m_HmdPose.mDeviceToAbsoluteTracking, now, expected, rendered)) {
+            switch (match_.match(history_, *render, now, expected, rendered)) {
                 case dev::RenderMatch::Result::kExact: ++exact_frames_; return rendered;
                 case dev::RenderMatch::Result::kClose: ++close_frames_; return rendered;
                 case dev::RenderMatch::Result::kNone: break;
@@ -599,7 +678,9 @@ private:
     void pose_loop() {
         // Sleep(2) can last 15 ms when nothing raised the timer resolution, which would delay every
         // pose by that much; a high-resolution timer waits about a millisecond.
+#ifdef _WIN32
         HANDLE tick = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
+#endif
         uint32_t last_sequence = 0;
         bool have = false, lost = true;
         uint64_t lost_at = 0;
@@ -646,7 +727,9 @@ private:
                 if (t.right.input_valid) right_.update_input(t.right); else right_.release_input();
                 // The Meta button shows or hides the performance panel (on its press, not release).
                 const bool meta = right_.meta_down();
+#ifdef _WIN32
                 if (meta && !meta_was_down_ && stats_.data()) stats_.data()->show ^= 1u;
+#endif
                 meta_was_down_ = meta;
             } else if (!fresh && !lost) {
                 lost = true;
@@ -665,14 +748,21 @@ private:
                 history_.clear();
                 log("Unlink tracking lost.");
             }
+#ifdef _WIN32
             LARGE_INTEGER due;
             due.QuadPart = -10000;  // 1 ms
             if (tick && SetWaitableTimer(tick, &due, 0, nullptr, nullptr, FALSE)) WaitForSingleObject(tick, 5);
             else Sleep(1);
+#else
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+#endif
         }
+#ifdef _WIN32
         if (tick) CloseHandle(tick);
+#endif
     }
 
+#ifdef _WIN32
     // Once a second: rates from counter differences, for the performance panel.
     void publish_stats() {
         auto* out = stats_.data();
@@ -721,6 +811,7 @@ private:
         std::snprintf(out->encoder, sizeof(out->encoder), "%s", display_->encoder_name().c_str());
         out->sequence += 1;
     }
+#endif  // _WIN32
 
     void report() {
         const uint64_t now = steady_ns();
@@ -742,18 +833,20 @@ private:
     }
 
     LinkClient link_;
+#ifdef _WIN32
     HANDLE wait_timer_ = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS);
-    std::unique_ptr<ulnk::video::VirtualDisplay> display_;
     std::unique_ptr<Redirect> redirect_;
+    ulnk::stats::Publisher stats_;
+    Sink::Stats prev_{};
+    uint64_t last_publish_ = 0;
+#endif
+    std::unique_ptr<Sink> display_;
     Headset headset_;
     Controller left_{0};
     Controller right_{1};
     std::thread pose_thread_;
     std::atomic<bool> running_{false};
     std::mutex head_mutex_;
-    ulnk::stats::Publisher stats_;
-    ulnk::video::VirtualDisplay::Stats prev_{};
-    uint64_t last_publish_ = 0;
     uint32_t fps_ = 72, mbps_ = 100;
     std::atomic<float> pose_age_ms_{0.f};
     bool meta_was_down_ = false;
@@ -768,7 +861,13 @@ Provider provider;
 
 }  // namespace
 
-extern "C" __declspec(dllexport) void* HmdDriverFactory(const char* name, int* error) {
+#ifdef _WIN32
+#define UNLINK_EXPORT extern "C" __declspec(dllexport)
+#else
+#define UNLINK_EXPORT extern "C" __attribute__((visibility("default")))
+#endif
+
+UNLINK_EXPORT void* HmdDriverFactory(const char* name, int* error) {
     if (name && std::strcmp(name, vr::IServerTrackedDeviceProvider_Version) == 0) return &provider;
     if (error) *error = vr::VRInitError_Init_InterfaceNotFound;
     return nullptr;

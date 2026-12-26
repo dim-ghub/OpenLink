@@ -68,9 +68,38 @@ content (eyes in the right halves, moving box at the expected position). Encode 
 picture including the video processor: about 9.4 ms average, 16 to 22 ms worst. Not measured:
 tiled (non-linear) images, other GPUs (Intel), images rendered by the compositor, the headset.
 
-## Not yet done
+## The driver (`driver.cpp` on Linux)
 
-- The real driver (`driver.cpp`) still builds only on Windows; its display path needs a Linux
-  counterpart around the direct-mode component and this encoder, and the token-file location
-  needs a home-directory default on Linux (vrserver's `$XDG_RUNTIME_DIR` is private).
-- NVIDIA: its VA-API driver decodes only, so NVIDIA on Linux would need NVENC.
+The same device model as on Windows (headset, controllers, input, haptics, poses); the display is
+`src/linux/direct_display.cpp`, a direct-mode component on the headset device, instead of the
+display redirect with a virtual display. The manifest on Linux has `redirectsDisplay` false
+(`driver/linux_manifest`). Per frame: the compositor's first layer gives both eye images, their
+bounds and the head pose it rendered with; `Present()` hands that to a worker thread that encodes
+it (newest frame wins) and sends it over the driver link. The pose goes through the same
+`RenderMatch` as on Windows, so the echoed pose is the tracking sample the picture was rendered
+from. `PostPresent()` paces the compositor to the refresh rate, one period after the previous
+wake (pacing to fixed period boundaries halved the rate whenever a frame ran slightly late).
+The encoder uses the GPU the images live on (`VK_EXT_physical_device_drm`; `UNLINK_VAAPI_DEVICE`
+overrides). The token file is under the home directory, `$XDG_STATE_HOME/unlink` or
+`~/.local/state/unlink`, because vrserver's `/run/user` is private to its container.
+
+Verified on one AMD RX 6700 XT, SteamVR on Wayland, with a stand-in for the server (a script that
+speaks the driver link, sends a fixed head pose so the compositor renders, and saves the pictures;
+not in the repository) and with the real server (link up; no headset was available):
+
+- SteamVR loads the driver, the compositor renders into its images (about 2752x2980 per eye,
+  modifier 0x200000018801b03, swap sets recreated mid-session at a new size without trouble),
+  and the driver encodes 3840x2080 pictures at the full 72 Hz: over 20 s, 1401 of 1405 presented
+  frames were encoded and sent, about 120 kB per picture (VBR, 100 Mb/s cap).
+- 1500 captured pictures decode with ffmpeg with no errors; a decoded picture shows the SteamVR
+  home and dashboard in both eyes, upright, in stereo. The dashboard is in the scene layer, so
+  overlays seem to be composited by SteamVR before the driver gets the frame.
+- The echoed pose was matched exactly for almost every picture (1186 exact, 10 close, 5 estimated).
+- Two faults found and fixed: the encoder thread held the swap-set lock for the whole encode, which
+  blocked the compositor's next frame (58 Hz instead of 72); and after the server was restarted
+  the first pictures were predicted from pictures the new server never had. The link client now
+  asks for a keyframe on every new connection (this applies on Windows too).
+
+Not yet done or not verified: the headset (nothing on a Quest yet), games (only the SteamVR home
+was rendered), controllers and haptics on Linux, the latency of the encode on a busy GPU, other GPUs.
+NVIDIA: its VA-API driver decodes only, so NVIDIA on Linux would need NVENC.

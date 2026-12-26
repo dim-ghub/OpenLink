@@ -1,7 +1,7 @@
 // Linux, needs a GPU with VA-API HEVC encoding: allocates two eye images the way the driver does
 // for SteamVR (linear DMA-BUFs), draws a moving pattern into them, encodes a short stream with
 // VaapiEncoder and writes it as Annex B HEVC for decoding with ffmpeg. Not a ctest; run by hand:
-//   vaapi_encoder_probe <out.hevc> [frames] [intra|p] [render node]
+//   vaapi_encoder_probe <out.hevc> [frames] [intra|p] [linear|tiled] [render node]
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -30,19 +30,22 @@ static void draw(std::vector<uint8_t>& px, uint32_t w, uint32_t h, int frame, in
 
 int main(int argc, char** argv) {
     if (argc < 2) {
-        std::printf("usage: %s <out.hevc> [frames] [intra|p] [render node]\n", argv[0]);
+        std::printf("usage: %s <out.hevc> [frames] [intra|p] [linear|tiled] [render node]\n", argv[0]);
         return 1;
     }
     const int frames = argc > 2 ? std::atoi(argv[2]) : 60;
     const bool intra = argc > 3 ? std::string(argv[3]) != "p" : true;
-    const char* node = argc > 4 ? argv[4] : "/dev/dri/renderD128";
+    const bool tiled = argc > 4 && std::string(argv[4]) == "tiled";
+    const char* node = argc > 5 ? argv[5] : "/dev/dri/renderD128";
     const uint32_t eye_w = 1832, eye_h = 1920;  // a Quest 3-like eye, not a multiple of 32
 
     DmabufAllocator alloc;
     if (!alloc.init([](const std::string& m) { std::printf("%s\n", m.c_str()); })) return 2;
     DmabufImage eyes[2];
+    // Tiled: any layout Vulkan can export, as SteamVR's own list allows several.
+    const auto mods = tiled ? alloc.supported_modifiers(VK_FORMAT_R8G8B8A8_SRGB) : std::vector<uint64_t>{};
     for (auto& e : eyes)
-        if (!alloc.create(eye_w, eye_h, VK_FORMAT_R8G8B8A8_SRGB, {}, e)) return 3;
+        if (!alloc.create(eye_w, eye_h, VK_FORMAT_R8G8B8A8_SRGB, mods, e)) return 3;
 
     ulnk::video::EncoderParams params;
     params.width = eye_w * 2;
