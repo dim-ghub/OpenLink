@@ -49,8 +49,12 @@ Everything below was enough to reach streaming with a test server. **[V]** unles
      accepted; the headset then asks for manual code confirmation.
    - `AwaitingUser` `0x30` → `0x31`.
    - The headset ends the exchange with `ConcludePairing` `0x41`.
-   - The headset shows a 64-bit code. How it is derived from the two certificates is not yet
-     reproduced.
+   - The headset shows a 64-bit code: for each side, SHA-256 over that side's certificate written
+     through a BIO followed by one more per-side buffer; the two digests are XORed and folded by
+     XORing their little-endian 64-bit words **[I]**. The code changes from session to session even
+     when both certificates stay the same **[V]**, so the extra buffers are per-session values.
+     They are not the plain randoms of the exchange or the pairing request's identifier (tested
+     against recorded sessions), so the PC cannot show the code yet.
 5. **RUNTIMEIPC over commlib.** Topics 0 and 1 carry RUNTIMEIPC (see `07-runtimeipc.md`), each
    message prefixed by `u16 0, u32 header size, u32 0, u64 body size`.
    - The capability handshake: the headset sends kind 1, the PC replies kind 2 with the same
