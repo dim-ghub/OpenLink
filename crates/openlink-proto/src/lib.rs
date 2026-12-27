@@ -23,6 +23,7 @@ pub mod mdns;
 pub mod media;
 pub mod pairing;
 pub mod pairing_code;
+pub mod reflect;
 pub mod ripc;
 pub mod ripc_call;
 pub mod slice;
