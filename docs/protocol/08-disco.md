@@ -66,7 +66,7 @@ Everything below was enough to reach streaming with a test server. **[V]** unles
      `inviteOk`, `inviteSessionFeatures` and `hostChannelInfo`.
    - The features and channel list must repeat the invite's. With an empty feature list the
      headset uses an older tracking call that fails with `XRS_RESULT_UNSUPPORTED`.
-   - `inviteOk` includes `videoCodec` (2 bytes), `adapterType` (2 = Wi-Fi), `initialRefreshRate`,
+   - `inviteOk` includes `videoCodec` (2 bytes), `adapterType` (0 unknown, 1 Ethernet, 2 Wi-Fi; 1 was used), `initialRefreshRate`,
      `numberOfSlices` and `transmissionType = "AIRLINK_DISCO"`.
 7. **Stream channels.**
    - The headset sets up one buffer stream per channel through `SetupBufferStream` calls. Each

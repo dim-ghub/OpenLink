@@ -17,6 +17,7 @@ pub mod capnp;
 pub mod control;
 pub mod disco;
 pub mod disco_ripc;
+pub mod disco_session;
 pub mod disco_video;
 pub mod driver_link;
 pub mod error;
