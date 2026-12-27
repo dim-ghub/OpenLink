@@ -173,9 +173,9 @@ pub enum Command {
         /// status, pair, confirm, reject, cancel or stop
         request: String,
     },
-    /// Serve a headset on December 2026 firmware (the Disco protocol) and play an HEVC file to it
-    /// in a loop (diagnostic). The file must be side by side, bottom-up, without B-frames, at
-    /// `--width` by `--height`.
+    /// Serve a headset on December 2026 firmware (the Disco protocol) and show it a live test
+    /// pattern encoded by ffmpeg, or an HEVC file in a loop (diagnostic). A file must be side by
+    /// side, bottom-up, without B-frames, at `--width` by `--height`.
     Disco {
         /// This PC's IPv4 address on the headset's network (default: the one the OS routes from).
         #[arg(long)]
@@ -183,9 +183,17 @@ pub enum Command {
         /// TCP port to listen on (0 picks a free one; it is advertised).
         #[arg(long, default_value_t = 0)]
         port: u16,
-        /// Annex B HEVC file to play.
+        /// Annex B HEVC file to play instead of the live test pattern.
         #[arg(long)]
-        video: std::path::PathBuf,
+        video: Option<std::path::PathBuf>,
+        /// ffmpeg HEVC encoder for the test pattern: `hevc_vaapi` (GPU) or `libx265`.
+        #[arg(long, default_value = "hevc_vaapi")]
+        codec: String,
+        #[arg(long, default_value_t = 40)]
+        bitrate_mbps: u32,
+        /// The ffmpeg program (default: `OPENLINK_FFMPEG`, else `ffmpeg` on PATH).
+        #[arg(long)]
+        ffmpeg: Option<std::path::PathBuf>,
         /// Answer a headset that asks to pair (the code is then confirmed on the headset).
         #[arg(long)]
         accept_pairing: bool,

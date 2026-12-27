@@ -52,6 +52,9 @@ fn execute(
             address,
             port,
             video,
+            codec,
+            bitrate_mbps,
+            ffmpeg,
             accept_pairing,
             refresh_hz,
             width,
@@ -61,6 +64,13 @@ fn execute(
                 address: *address,
                 port: *port,
                 video: video.clone(),
+                pattern: crate::disco_cmd::PatternSettings {
+                    ffmpeg: ffmpeg
+                        .clone()
+                        .unwrap_or_else(crate::encoder::default_ffmpeg),
+                    codec: codec.clone(),
+                    bitrate_mbps: *bitrate_mbps,
+                },
                 accept_pairing: *accept_pairing,
                 refresh_hz: *refresh_hz,
                 width: *width,
