@@ -1,14 +1,16 @@
-//! `openlink disco`: serve a headset on December 2026 firmware (the Disco protocol) and play an
-//! HEVC file to it.
+//! `openlink disco`: serve a headset on December 2026 firmware (the Disco protocol) and show it an
+//! HEVC file or a live test pattern.
 //!
 //! Diagnostic, like the early `--test-image` path: it advertises `_metaal_sp_v1`, accepts one TLS
-//! connection at a time on a single socket, runs [`DiscoSession`] and sends the file's access
-//! units in a loop at the refresh rate. The file must be side by side (left eye on the left),
-//! bottom-up, at the offered picture size, with no B-frames.
+//! connection at a time on a single socket, runs [`DiscoSession`] and sends a picture at each
+//! refresh: the file's access units in a loop, or the newest picture from a live ffmpeg pattern
+//! (`disco_encoder`). A file must be side by side (left eye on the left), bottom-up, at the
+//! offered picture size, with no B-frames.
 //!
 //! Verification: [`serve_connection`] (and so [`DiscoSession`]) streamed a moving test file with
 //! predicted pictures to one Quest 3 (December 2026 firmware) at 72 Hz: the headset reported 1666
-//! pictures received, no queue drops. That run used a test identity the headset already trusted;
+//! pictures received, no queue drops; the live pattern was also shown (1088 received, no drops).
+//! Those runs used a test identity the headset already trusted;
 //! the command's own setup (identity from the key store, the advertisement, `--accept-pairing`
 //! with a new headset) has not been run against a headset.
 
@@ -24,6 +26,7 @@ use openlink_tls::{Randomness, ServerHandshake, SessionEvent};
 use sha2::{Digest, Sha256};
 
 use crate::commands::{EXIT_INVALID_INPUT, EXIT_RUNTIME};
+use crate::disco_encoder::{PatternConfig, PatternEncoder};
 use crate::disco_server::{Config, DiscoSession, Event};
 use crate::discovery::{Advertisement, Responder, disco_service};
 use crate::identity::{from_key, load_or_create};
@@ -42,11 +45,73 @@ const CLOCK_BASE_NS: u64 = 1_000_000_000_000;
 pub struct DiscoArgs {
     pub address: Option<std::net::Ipv4Addr>,
     pub port: u16,
-    pub video: std::path::PathBuf,
+    /// The HEVC file to play, or `None` for the live test pattern.
+    pub video: Option<std::path::PathBuf>,
+    pub pattern: PatternSettings,
     pub accept_pairing: bool,
     pub refresh_hz: u32,
     pub width: u32,
     pub height: u32,
+}
+
+/// Encoder settings for the live test pattern.
+#[derive(Debug, Clone)]
+pub struct PatternSettings {
+    pub ffmpeg: std::path::PathBuf,
+    pub codec: String,
+    pub bitrate_mbps: u32,
+}
+
+/// Where pictures come from.
+#[derive(Debug)]
+pub enum Source {
+    /// Access units played in a loop.
+    File { units: Vec<Vec<u8>>, next: usize },
+    /// The live pattern, started when the headset is ready for pictures and stopped with the
+    /// connection. Repeats the last picture when no new one is ready (keyframes only).
+    Pattern {
+        config: PatternConfig,
+        encoder: Option<PatternEncoder>,
+        last: Option<Vec<u8>>,
+    },
+}
+
+impl Source {
+    /// The picture to send now, if any.
+    pub fn picture(&mut self) -> Result<Option<Vec<u8>>, String> {
+        match self {
+            Self::File { units, next } => {
+                let u = units.get(*next % units.len().max(1)).cloned();
+                *next += 1;
+                Ok(u)
+            }
+            Self::Pattern {
+                config,
+                encoder,
+                last,
+            } => {
+                if encoder.is_none() {
+                    *encoder = Some(PatternEncoder::start(config)?);
+                }
+                let enc = encoder.as_ref().expect("started above");
+                if enc.has_failed() {
+                    return Err("the ffmpeg encoder stopped".into());
+                }
+                if let Some(p) = enc.take() {
+                    *last = Some(p);
+                }
+                Ok(last.clone())
+            }
+        }
+    }
+
+    /// Stops a live encoder at the end of a connection.
+    pub fn pause(&mut self) {
+        if let Self::Pattern { encoder, last, .. } = self {
+            *encoder = None;
+            *last = None;
+        }
+    }
 }
 
 /// The certificate issue time for `now`: the start of the current step.
@@ -84,25 +149,50 @@ fn random<const N: usize>() -> Result<[u8; N], String> {
 }
 
 pub fn disco(args: &DiscoArgs, out: &mut impl Write, err: &mut impl Write) -> u8 {
-    let video = match std::fs::read(&args.video) {
-        Ok(v) => v,
-        Err(e) => {
-            let _ = writeln!(err, "error: cannot read {}: {e}", args.video.display());
-            return EXIT_INVALID_INPUT;
-        }
-    };
-    let units: Vec<Vec<u8>> = split_access_units(&video)
-        .into_iter()
-        .map(<[u8]>::to_vec)
-        .collect();
-    if units.is_empty() || !(1..=120).contains(&args.refresh_hz) {
-        let _ = writeln!(
-            err,
-            "error: the video file is empty or the refresh rate is outside 1 to 120"
-        );
+    if !(1..=120).contains(&args.refresh_hz) {
+        let _ = writeln!(err, "error: the refresh rate must be between 1 and 120");
         return EXIT_INVALID_INPUT;
     }
-    match run(args, &units, out) {
+    let mut source = match &args.video {
+        Some(path) => {
+            let video = match std::fs::read(path) {
+                Ok(v) => v,
+                Err(e) => {
+                    let _ = writeln!(err, "error: cannot read {}: {e}", path.display());
+                    return EXIT_INVALID_INPUT;
+                }
+            };
+            let units: Vec<Vec<u8>> = split_access_units(&video)
+                .into_iter()
+                .map(<[u8]>::to_vec)
+                .collect();
+            if units.is_empty() {
+                let _ = writeln!(err, "error: the video file is empty");
+                return EXIT_INVALID_INPUT;
+            }
+            Source::File { units, next: 0 }
+        }
+        None => {
+            let config = PatternConfig {
+                ffmpeg: args.pattern.ffmpeg.clone(),
+                codec: args.pattern.codec.clone(),
+                width: args.width,
+                height: args.height,
+                fps: args.refresh_hz,
+                bitrate_mbps: args.pattern.bitrate_mbps,
+            };
+            if let Err(e) = config.validate() {
+                let _ = writeln!(err, "error: {e}");
+                return EXIT_INVALID_INPUT;
+            }
+            Source::Pattern {
+                config,
+                encoder: None,
+                last: None,
+            }
+        }
+    };
+    match run(args, &mut source, out) {
         Ok(()) => 0,
         Err(e) => {
             let _ = writeln!(err, "error: {e}");
@@ -111,7 +201,7 @@ pub fn disco(args: &DiscoArgs, out: &mut impl Write, err: &mut impl Write) -> u8
     }
 }
 
-fn run(args: &DiscoArgs, units: &[Vec<u8>], out: &mut impl Write) -> Result<(), String> {
+fn run(args: &DiscoArgs, source: &mut Source, out: &mut impl Write) -> Result<(), String> {
     let address = resolve_address(args.address)?;
     let key_store = open_raw_store(Slot::ServerKey).map_err(|e| e.to_string())?;
     drop(load_or_create(key_store.as_ref(), now_unix()).map_err(|e| e.to_string())?);
@@ -181,7 +271,7 @@ fn run(args: &DiscoArgs, units: &[Vec<u8>], out: &mut impl Write) -> Result<(), 
                         identity,
                         randomness,
                         cfg,
-                        units,
+                        source,
                         args.refresh_hz,
                         &stop,
                         clock,
@@ -211,7 +301,7 @@ pub fn serve_connection(
     identity: openlink_tls::ServerIdentity,
     randomness: Randomness,
     cfg: Config,
-    units: &[Vec<u8>],
+    source: &mut Source,
     refresh_hz: u32,
     stop: &AtomicBool,
     clock: Instant,
@@ -244,49 +334,58 @@ pub fn serve_connection(
         .map_err(io)?;
     let period = Duration::from_secs(1) / refresh_hz;
     let mut next_picture = Instant::now();
-    let mut index = 0usize;
     let mut sent = 0u64;
-    while !stop.load(Ordering::Relaxed) {
-        if Instant::now() >= next_picture {
-            next_picture += period;
-            if let Some(m) = session.picture(&units[index % units.len()], now_ns()) {
-                index += 1;
-                sent += 1;
-                s.write_all(&tls.seal(&m)).map_err(io)?;
-                if sent == 1 {
-                    let _ = writeln!(out, "Sending pictures.");
-                }
-            }
-            if next_picture < Instant::now() {
-                next_picture = Instant::now() + period;
-            }
-        }
-        let n = match s.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => n,
-            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => continue,
-            Err(e) => return Err(e.to_string()),
-        };
-        tls.push(&buf[..n]);
-        loop {
-            match tls.next_event().map_err(|e| format!("TLS: {e}"))? {
-                Some(SessionEvent::Data(d)) => {
-                    let replies = session.receive(&d, now_ns()).map_err(|e| e.to_string())?;
-                    if !replies.is_empty() {
-                        s.write_all(&tls.seal(&replies)).map_err(io)?;
+    let result = (|| -> Result<(), String> {
+        while !stop.load(Ordering::Relaxed) {
+            if Instant::now() >= next_picture {
+                next_picture += period;
+                let picture = if session.picture_ready(now_ns()) {
+                    source.picture()?
+                } else {
+                    None
+                };
+                if let Some(m) = picture.and_then(|p| session.picture(&p, now_ns())) {
+                    sent += 1;
+                    s.write_all(&tls.seal(&m)).map_err(io)?;
+                    if sent == 1 {
+                        let _ = writeln!(out, "Sending pictures.");
                     }
                 }
-                Some(SessionEvent::Closed) => return Ok(()),
-                None => break,
+                if next_picture < Instant::now() {
+                    next_picture = Instant::now() + period;
+                }
+            }
+            let n = match s.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                    continue;
+                }
+                Err(e) => return Err(e.to_string()),
+            };
+            tls.push(&buf[..n]);
+            loop {
+                match tls.next_event().map_err(|e| format!("TLS: {e}"))? {
+                    Some(SessionEvent::Data(d)) => {
+                        let replies = session.receive(&d, now_ns()).map_err(|e| e.to_string())?;
+                        if !replies.is_empty() {
+                            s.write_all(&tls.seal(&replies)).map_err(io)?;
+                        }
+                    }
+                    Some(SessionEvent::Closed) => return Ok(()),
+                    None => break,
+                }
+            }
+            for ev in session.take_events() {
+                report(&ev, out);
             }
         }
-        for ev in session.take_events() {
-            report(&ev, out);
-        }
-    }
-    let _ = s.write_all(&tls.close_notify());
+        let _ = s.write_all(&tls.close_notify());
+        Ok(())
+    })();
+    source.pause();
     let _ = writeln!(out, "Sent {sent} pictures.");
-    Ok(())
+    result
 }
 
 fn report(ev: &Event, out: &mut impl Write) {

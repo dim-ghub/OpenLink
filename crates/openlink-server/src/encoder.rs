@@ -310,7 +310,7 @@ impl Drop for LiveVideo {
 }
 
 /// The DRM render node VA-API encoders use: `OPENLINK_VAAPI_DEVICE`, else the first one.
-fn vaapi_device() -> String {
+pub(crate) fn vaapi_device() -> String {
     std::env::var("OPENLINK_VAAPI_DEVICE").unwrap_or_else(|_| "/dev/dri/renderD128".into())
 }
 

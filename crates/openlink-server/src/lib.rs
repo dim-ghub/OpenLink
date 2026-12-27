@@ -15,6 +15,7 @@ pub mod console;
 pub mod control_session;
 pub mod correlator;
 pub mod disco_cmd;
+pub mod disco_encoder;
 pub mod disco_server;
 pub mod discovery;
 pub mod driver_feed;
