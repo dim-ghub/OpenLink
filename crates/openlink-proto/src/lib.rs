@@ -16,6 +16,7 @@ pub mod builtin;
 pub mod capnp;
 pub mod control;
 pub mod disco;
+pub mod disco_ripc;
 pub mod driver_link;
 pub mod error;
 pub mod haptics;
