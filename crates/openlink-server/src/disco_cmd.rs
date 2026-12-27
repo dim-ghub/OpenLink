@@ -1,0 +1,329 @@
+//! `openlink disco`: serve a headset on December 2026 firmware (the Disco protocol) and play an
+//! HEVC file to it.
+//!
+//! Diagnostic, like the early `--test-image` path: it advertises `_metaal_sp_v1`, accepts one TLS
+//! connection at a time on a single socket, runs [`DiscoSession`] and sends the file's access
+//! units in a loop at the refresh rate. The file must be side by side (left eye on the left),
+//! bottom-up, at the offered picture size, with no B-frames.
+//!
+//! Verification: [`serve_connection`] (and so [`DiscoSession`]) streamed a moving test file with
+//! predicted pictures to one Quest 3 (December 2026 firmware) at 72 Hz: the headset reported 1666
+//! pictures received, no queue drops. That run used a test identity the headset already trusted;
+//! the command's own setup (identity from the key store, the advertisement, `--accept-pairing`
+//! with a new headset) has not been run against a headset.
+
+use std::io::{ErrorKind, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use openlink_proto::disco_session::StreamOffer;
+use openlink_proto::disco_video::split_access_units;
+use openlink_tls::{Randomness, ServerHandshake, SessionEvent};
+use sha2::{Digest, Sha256};
+
+use crate::commands::{EXIT_INVALID_INPUT, EXIT_RUNTIME};
+use crate::disco_server::{Config, DiscoSession, Event};
+use crate::discovery::{Advertisement, Responder, disco_service};
+use crate::identity::{from_key, load_or_create};
+use crate::mdns_io::{MulticastSocket, serve};
+use crate::pair_cmd::{now_unix, resolve_address};
+use crate::trust::{Slot, open_raw_store};
+
+/// The certificate's issue time moves in steps this long, so the certificate (which the headset
+/// remembers) stays the same across restarts while staying inside its one-year validity.
+const ISSUE_STEP_S: i64 = 180 * 24 * 3600;
+/// Time on the clock offered to the headset starts here (nanoseconds), as in the tested server.
+const CLOCK_BASE_NS: u64 = 1_000_000_000_000;
+
+/// Options for `openlink disco`.
+#[derive(Debug, Clone)]
+pub struct DiscoArgs {
+    pub address: Option<std::net::Ipv4Addr>,
+    pub port: u16,
+    pub video: std::path::PathBuf,
+    pub accept_pairing: bool,
+    pub refresh_hz: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// The certificate issue time for `now`: the start of the current step.
+pub fn issue_time(now_unix: i64) -> i64 {
+    now_unix - now_unix.rem_euclid(ISSUE_STEP_S)
+}
+
+/// The endpoint UUID advertised as `eiu`: derived from the server key so it never changes for
+/// this installation, and one-way so it reveals nothing about the key. Version 4 layout.
+pub fn endpoint_uuid(server_key: &[u8]) -> ([u8; 16], String) {
+    let mut h = Sha256::new();
+    h.update(b"openlink disco endpoint uuid\0");
+    h.update(server_key);
+    let d = h.finalize();
+    let mut u = [0u8; 16];
+    u.copy_from_slice(&d[..16]);
+    u[6] = (u[6] & 0x0f) | 0x40;
+    u[8] = (u[8] & 0x3f) | 0x80;
+    let x = |r: std::ops::Range<usize>| u[r].iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let text = format!(
+        "{}-{}-{}-{}-{}",
+        x(0..4),
+        x(4..6),
+        x(6..8),
+        x(8..10),
+        x(10..16)
+    );
+    (u, text)
+}
+
+fn random<const N: usize>() -> Result<[u8; N], String> {
+    let mut b = [0u8; N];
+    getrandom::fill(&mut b).map_err(|e| format!("no system randomness: {e}"))?;
+    Ok(b)
+}
+
+pub fn disco(args: &DiscoArgs, out: &mut impl Write, err: &mut impl Write) -> u8 {
+    let video = match std::fs::read(&args.video) {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = writeln!(err, "error: cannot read {}: {e}", args.video.display());
+            return EXIT_INVALID_INPUT;
+        }
+    };
+    let units: Vec<Vec<u8>> = split_access_units(&video)
+        .into_iter()
+        .map(<[u8]>::to_vec)
+        .collect();
+    if units.is_empty() || !(1..=120).contains(&args.refresh_hz) {
+        let _ = writeln!(
+            err,
+            "error: the video file is empty or the refresh rate is outside 1 to 120"
+        );
+        return EXIT_INVALID_INPUT;
+    }
+    match run(args, &units, out) {
+        Ok(()) => 0,
+        Err(e) => {
+            let _ = writeln!(err, "error: {e}");
+            EXIT_RUNTIME
+        }
+    }
+}
+
+fn run(args: &DiscoArgs, units: &[Vec<u8>], out: &mut impl Write) -> Result<(), String> {
+    let address = resolve_address(args.address)?;
+    let key_store = open_raw_store(Slot::ServerKey).map_err(|e| e.to_string())?;
+    drop(load_or_create(key_store.as_ref(), now_unix()).map_err(|e| e.to_string())?);
+    let key = key_store
+        .get()
+        .map_err(|e| e.to_string())?
+        .ok_or("server key missing after creation")?;
+    let (uuid, uuid_text) = endpoint_uuid(&key);
+
+    let listener = TcpListener::bind(SocketAddr::from((address, args.port)))
+        .map_err(|e| format!("cannot listen on {address}:{}: {e}", args.port))?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+
+    let stop = Arc::new(AtomicBool::new(false));
+    {
+        let stop = Arc::clone(&stop);
+        ctrlc::set_handler(move || stop.store(true, Ordering::Relaxed))
+            .map_err(|e| format!("cannot install the interrupt handler: {e}"))?;
+    }
+    let mut mdns = MulticastSocket::open(address).map_err(|e| {
+        format!(
+            "cannot open the mDNS socket on {address}: {e}\nhint: the firewall must allow UDP 5353."
+        )
+    })?;
+    let service = disco_service(port, &uuid_text, "OpenLink", env!("CARGO_PKG_VERSION"))
+        .ok_or("advertisement too long")?;
+    let responder = Responder::new(Advertisement {
+        address,
+        services: vec![service],
+    });
+    let advertiser = {
+        let stop = Arc::clone(&stop);
+        std::thread::spawn(move || serve(&mut mdns, &responder, &stop))
+    };
+    let _ = writeln!(
+        out,
+        "Advertising on port {port}. In the headset, open Quest Link and select OpenLink. Ctrl-C stops."
+    );
+
+    let offer = StreamOffer {
+        refresh_hz: args.refresh_hz,
+        width: args.width,
+        height: args.height,
+        ..StreamOffer::default()
+    };
+    let clock = Instant::now();
+    let result = (|| -> Result<(), String> {
+        while !stop.load(Ordering::Relaxed) {
+            match listener.accept() {
+                Ok((stream, _)) => {
+                    let identity =
+                        from_key(&key, issue_time(now_unix())).map_err(|e| e.to_string())?;
+                    let cfg = Config {
+                        uuid,
+                        uuid_text: uuid_text.clone(),
+                        display_name: "OpenLink".into(),
+                        offer: offer.clone(),
+                        accept_pairing: args.accept_pairing,
+                        server_random: random()?,
+                        system_id: u64::from_le_bytes(random()?),
+                        process_id: std::process::id(),
+                    };
+                    let randomness = Randomness::generate().map_err(|e| e.to_string())?;
+                    match serve_connection(
+                        stream,
+                        identity,
+                        randomness,
+                        cfg,
+                        units,
+                        args.refresh_hz,
+                        &stop,
+                        clock,
+                        out,
+                    ) {
+                        Ok(()) => tracing::info!("headset connection ended"),
+                        // Sizes and states only; the error values carry no payload bytes.
+                        Err(e) => tracing::warn!(error = %e, "headset connection failed"),
+                    }
+                }
+                Err(e) if e.kind() == ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(e) => return Err(format!("accept failed: {e}")),
+            }
+        }
+        Ok(())
+    })();
+    stop.store(true, Ordering::Relaxed);
+    let _ = advertiser.join();
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn serve_connection(
+    mut s: TcpStream,
+    identity: openlink_tls::ServerIdentity,
+    randomness: Randomness,
+    cfg: Config,
+    units: &[Vec<u8>],
+    refresh_hz: u32,
+    stop: &AtomicBool,
+    clock: Instant,
+    out: &mut impl Write,
+) -> Result<(), String> {
+    let now_ns = || clock.elapsed().as_nanos() as u64 + CLOCK_BASE_NS;
+    let io = |e: std::io::Error| e.to_string();
+    s.set_nonblocking(false).map_err(io)?;
+    s.set_nodelay(true).map_err(io)?;
+    s.set_read_timeout(Some(Duration::from_secs(30)))
+        .map_err(io)?;
+    let mut hs = ServerHandshake::new(identity, randomness);
+    let mut buf = vec![0u8; 65536];
+    while !hs.is_established() {
+        let n = s.read(&mut buf).map_err(io)?;
+        if n == 0 {
+            return Err("closed during the TLS handshake".into());
+        }
+        let reply = hs
+            .feed(&buf[..n])
+            .map_err(|e| format!("TLS handshake: {e}"))?;
+        s.write_all(&reply).map_err(io)?;
+    }
+    let (mut tls, _) = hs
+        .into_session()
+        .map_err(|e| format!("TLS handshake: {e}"))?;
+    tracing::info!("headset connected (TLS established)");
+    let mut session = DiscoSession::new(cfg);
+    s.set_read_timeout(Some(Duration::from_millis(2)))
+        .map_err(io)?;
+    let period = Duration::from_secs(1) / refresh_hz;
+    let mut next_picture = Instant::now();
+    let mut index = 0usize;
+    let mut sent = 0u64;
+    while !stop.load(Ordering::Relaxed) {
+        if Instant::now() >= next_picture {
+            next_picture += period;
+            if let Some(m) = session.picture(&units[index % units.len()], now_ns()) {
+                index += 1;
+                sent += 1;
+                s.write_all(&tls.seal(&m)).map_err(io)?;
+                if sent == 1 {
+                    let _ = writeln!(out, "Sending pictures.");
+                }
+            }
+            if next_picture < Instant::now() {
+                next_picture = Instant::now() + period;
+            }
+        }
+        let n = match s.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => continue,
+            Err(e) => return Err(e.to_string()),
+        };
+        tls.push(&buf[..n]);
+        loop {
+            match tls.next_event().map_err(|e| format!("TLS: {e}"))? {
+                Some(SessionEvent::Data(d)) => {
+                    let replies = session.receive(&d, now_ns()).map_err(|e| e.to_string())?;
+                    if !replies.is_empty() {
+                        s.write_all(&tls.seal(&replies)).map_err(io)?;
+                    }
+                }
+                Some(SessionEvent::Closed) => return Ok(()),
+                None => break,
+            }
+        }
+        for ev in session.take_events() {
+            report(&ev, out);
+        }
+    }
+    let _ = s.write_all(&tls.close_notify());
+    let _ = writeln!(out, "Sent {sent} pictures.");
+    Ok(())
+}
+
+fn report(ev: &Event, out: &mut impl Write) {
+    let line = match ev {
+        Event::PairingRequested => {
+            "The headset asks to pair. With --accept-pairing, confirm the code on the headset."
+        }
+        Event::PairingConcluded(Some(2)) => "Pairing completed.",
+        Event::PairingConcluded(_) => "Pairing ended without success.",
+        Event::SessionInvited { .. } | Event::UnknownCall { .. } => {
+            tracing::debug!(event = ?ev, "session event");
+            return;
+        }
+        Event::PictureChannelReady => "Picture channel ready.",
+        Event::Disconnected => "The headset ended the session.",
+    };
+    let _ = writeln!(out, "{line}");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn issue_time_is_stable_within_a_step_and_never_ahead() {
+        let t = 1_800_000_000;
+        assert_eq!(issue_time(t), issue_time(t + 3600));
+        assert!(issue_time(t) <= t && t - issue_time(t) < ISSUE_STEP_S);
+    }
+
+    #[test]
+    fn endpoint_uuid_is_stable_and_version_4() {
+        let (a, text) = endpoint_uuid(b"key one");
+        assert_eq!(endpoint_uuid(b"key one").0, a);
+        assert_ne!(endpoint_uuid(b"key two").0, a);
+        assert_eq!(text.len(), 36);
+        assert_eq!(&text[14..15], "4");
+        assert!(matches!(&text[19..20], "8" | "9" | "a" | "b"));
+    }
+}

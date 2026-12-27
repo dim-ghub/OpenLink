@@ -123,6 +123,34 @@ pub fn metadata_section(frame_data_message: &[u8]) -> Vec<u8> {
     m
 }
 
+/// Splits an Annex B HEVC stream into access units: at each access unit delimiter (NAL type 35)
+/// if the stream has them, else at each video parameter set (type 32, which starts every
+/// keyframe). A stream with neither is one unit.
+pub fn split_access_units(stream: &[u8]) -> Vec<&[u8]> {
+    let starts_of = |nal: u8| -> Vec<usize> {
+        (0..stream.len().saturating_sub(4))
+            .filter(|&i| stream[i..i + 4] == [0, 0, 0, 1] && (stream[i + 4] >> 1) & 0x3f == nal)
+            .collect()
+    };
+    let mut starts = starts_of(35);
+    if starts.is_empty() {
+        starts = starts_of(32);
+    }
+    if starts.is_empty() {
+        return if stream.is_empty() {
+            Vec::new()
+        } else {
+            vec![stream]
+        };
+    }
+    starts[0] = 0;
+    starts
+        .iter()
+        .enumerate()
+        .map(|(k, &a)| &stream[a..*starts.get(k + 1).unwrap_or(&stream.len())])
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,6 +169,21 @@ mod tests {
         assert!(is_channel_handshake(&hs));
         hs[18] = 4;
         assert!(!is_channel_handshake(&hs));
+    }
+
+    #[test]
+    fn access_units() {
+        let vps = [0u8, 0, 0, 1, 0x40, 1];
+        let slice = [0u8, 0, 0, 1, 0x26, 1, 9];
+        let aud = [0u8, 0, 0, 1, 0x46, 1, 0x50];
+        let s = [&vps[..], &slice, &vps, &slice].concat();
+        let u = split_access_units(&s);
+        assert_eq!(u.len(), 2);
+        assert_eq!(u[0], &s[..13]);
+        let p = [&aud[..], &vps, &slice, &aud, &slice, &aud, &slice].concat();
+        assert_eq!(split_access_units(&p).len(), 3);
+        assert_eq!(split_access_units(&slice).len(), 1);
+        assert!(split_access_units(&[]).is_empty());
     }
 
     #[test]

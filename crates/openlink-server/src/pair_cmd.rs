@@ -37,7 +37,7 @@ pub enum Mode {
     Run,
 }
 
-fn now_unix() -> i64 {
+pub(crate) fn now_unix() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64)
@@ -45,7 +45,9 @@ fn now_unix() -> i64 {
 
 /// The address to serve on: the one given, else the local address of the interface the OS would use
 /// to reach another host. A UDP `connect` only picks a route; nothing is sent.
-fn resolve_address(given: Option<std::net::Ipv4Addr>) -> Result<std::net::Ipv4Addr, String> {
+pub(crate) fn resolve_address(
+    given: Option<std::net::Ipv4Addr>,
+) -> Result<std::net::Ipv4Addr, String> {
     if let Some(a) = given {
         return Ok(a);
     }

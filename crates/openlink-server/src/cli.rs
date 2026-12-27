@@ -173,6 +173,29 @@ pub enum Command {
         /// status, pair, confirm, reject, cancel or stop
         request: String,
     },
+    /// Serve a headset on December 2026 firmware (the Disco protocol) and play an HEVC file to it
+    /// in a loop (diagnostic). The file must be side by side, bottom-up, without B-frames, at
+    /// `--width` by `--height`.
+    Disco {
+        /// This PC's IPv4 address on the headset's network (default: the one the OS routes from).
+        #[arg(long)]
+        address: Option<std::net::Ipv4Addr>,
+        /// TCP port to listen on (0 picks a free one; it is advertised).
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+        /// Annex B HEVC file to play.
+        #[arg(long)]
+        video: std::path::PathBuf,
+        /// Answer a headset that asks to pair (the code is then confirmed on the headset).
+        #[arg(long)]
+        accept_pairing: bool,
+        #[arg(long, default_value_t = 72)]
+        refresh_hz: u32,
+        #[arg(long, default_value_t = 3840)]
+        width: u32,
+        #[arg(long, default_value_t = 1920)]
+        height: u32,
+    },
     /// Advertise this PC to headsets over mDNS until interrupted (diagnostic).
     /// Only advertises: nothing accepts connections, so a headset that selects it will fail.
     Advertise {
