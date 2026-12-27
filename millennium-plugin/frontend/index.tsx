@@ -171,11 +171,29 @@ const OpenLinkPanel = () => {
 	);
 };
 
+// The OpenLink mark (assets/logo), with heavier lines so it reads at 16 px. The second link is
+// drawn at reduced opacity; the masks cut the gaps where the links cross.
+const LINK_A = { x: 6, y: 40, width: 58, height: 40, rx: 20 };
+const LINK_B = 'M104.58 71.18 A20 20 0 0 1 88 80 L70 80 A20 20 0 0 1 70 40 L88 40 A20 20 0 0 1 104.58 48.82';
+
 const Icon = () => (
-	<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
-		<rect x="1.5" y="4.5" width="13" height="7" rx="3" />
-		<circle cx="5.5" cy="8" r="1.4" />
-		<circle cx="10.5" cy="8" r="1.4" />
+	<svg width="16" height="16" viewBox="0 0 120 120" fill="none" aria-hidden="true">
+		<defs>
+			<mask id="openlink-under-b" maskUnits="userSpaceOnUse" x="-20" y="-20" width="160" height="160">
+				<rect x="-20" y="-20" width="160" height="160" fill="#fff" />
+				<path d={LINK_B} stroke="#000" strokeWidth="18" strokeLinecap="round" />
+				<rect x="-20" y="-20" width="160" height="80" fill="#fff" />
+			</mask>
+			<mask id="openlink-under-a" maskUnits="userSpaceOnUse" x="-20" y="-20" width="160" height="160">
+				<rect x="-20" y="-20" width="160" height="160" fill="#fff" />
+				<rect {...LINK_A} stroke="#000" strokeWidth="18" />
+				<rect x="-20" y="60" width="160" height="80" fill="#fff" />
+			</mask>
+		</defs>
+		<g transform="rotate(-35 57 60)" stroke="currentColor" strokeWidth="11">
+			<rect {...LINK_A} mask="url(#openlink-under-b)" />
+			<path d={LINK_B} strokeOpacity="0.55" strokeLinecap="round" mask="url(#openlink-under-a)" />
+		</g>
 	</svg>
 );
 
