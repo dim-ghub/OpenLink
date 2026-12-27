@@ -112,6 +112,49 @@ pub struct CallHeader {
     pub from_server: bool,
 }
 
+/// Encodes a capability block with a varint length (Disco transport names are longer than the
+/// one-byte length of the older streaming connection allows). Fields as in
+/// [`Capabilities::encode`]. `None` if a list does not fit its one-byte count.
+pub fn encode_capabilities(caps: &Capabilities) -> Option<Vec<u8>> {
+    let mut fields = vec![u8::try_from(caps.ids.len()).ok()?];
+    for id in &caps.ids {
+        fields.extend_from_slice(&id.to_le_bytes());
+    }
+    fields.extend_from_slice(&caps.system_id.to_le_bytes());
+    fields.extend_from_slice(&caps.process_id.to_le_bytes());
+    fields.push(u8::try_from(caps.transport_name.len()).ok()?);
+    fields.extend_from_slice(&caps.transport_name);
+    let mut out = Vec::with_capacity(fields.len() + 2);
+    put_varint(&mut out, (fields.len() as u64) * 2);
+    out.extend(fields);
+    Some(out)
+}
+
+/// Decodes a capability block with a varint length.
+pub fn decode_capabilities(body: &[u8]) -> Option<Capabilities> {
+    let mut i = 0;
+    let len = varint(body, &mut i).ok()?;
+    if len % 2 != 0 || body.len().checked_sub(i)? as u64 != len / 2 {
+        return None;
+    }
+    let f = &body[i..];
+    let count = usize::from(*f.first()?);
+    let identity = 1 + count * 4;
+    let name_at = identity + 12;
+    if f.len() != name_at.checked_add(1)? + usize::from(*f.get(name_at)?) {
+        return None;
+    }
+    Some(Capabilities {
+        ids: f[1..identity]
+            .chunks_exact(4)
+            .map(|c| u32::from_le_bytes(c.try_into().expect("4 bytes")))
+            .collect(),
+        system_id: u64::from_le_bytes(f[identity..identity + 8].try_into().ok()?),
+        process_id: u32::from_le_bytes(f[identity + 8..identity + 12].try_into().ok()?),
+        transport_name: f[name_at + 1..].to_vec(),
+    })
+}
+
 /// A capability handshake message (offer, answer or confirmation).
 pub fn handshake(kind: u16, caps: &Capabilities) -> Option<Packet> {
     let mut header = MARKER.to_le_bytes().to_vec();
@@ -119,7 +162,7 @@ pub fn handshake(kind: u16, caps: &Capabilities) -> Option<Packet> {
     header.extend_from_slice(&kind.to_le_bytes());
     Some(Packet {
         header,
-        body: caps.encode()?,
+        body: encode_capabilities(caps)?,
     })
 }
 
@@ -408,7 +451,18 @@ mod tests {
         let p = handshake(2, &caps).unwrap();
         assert_eq!(p.header.len(), 8);
         assert_eq!(p.handshake_kind(), Some(2));
-        assert_eq!(Capabilities::decode(&p.body).unwrap().ids, vec![1, 2]);
+        assert_eq!(decode_capabilities(&p.body).unwrap().ids, vec![1, 2]);
+        // A long transport name needs a two-byte length.
+        let long = Capabilities {
+            ids: vec![2, 5, 4, 3, 6, 1],
+            system_id: 9,
+            process_id: 8,
+            transport_name: vec![b'x'; 54],
+        };
+        let b = encode_capabilities(&long).unwrap();
+        assert_eq!(&b[..2], &[0xb8, 0x01]);
+        assert_eq!(decode_capabilities(&b), Some(long));
+        assert_eq!(decode_capabilities(&b[..b.len() - 1]), None);
         assert_eq!(call_packet(1, 0, vec![]).handshake_kind(), None);
     }
 

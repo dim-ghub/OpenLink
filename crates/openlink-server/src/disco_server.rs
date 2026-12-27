@@ -1,0 +1,638 @@
+//! Sans-IO Disco session: decrypted commlib messages in, replies and picture packets out.
+//!
+//! Follows `docs/protocol/08-disco.md` (Session). No sockets, clocks or randomness: the caller
+//! passes the time and the per-connection random values. Verification: the same sequence of
+//! replies, driven by a scratch test server, took one Quest 3 (December 2026 firmware) to a
+//! displayed picture; this module itself is covered by unit tests with a simulated headset only.
+//!
+//! Pairing: the headset shows a code and asks the user to confirm on the headset. How the code is
+//! derived is not reproduced, so the PC cannot show it; [`Config::accept_pairing`] decides
+//! whether the PC answers the pairing exchange at all.
+
+use std::collections::HashMap;
+
+use openlink_proto::disco::{self, ControlRequest, Message, PAIRING_TOPIC, STATE_TOPIC};
+use openlink_proto::disco_ripc::{self, KIND_CALL, KIND_LOOKUP, KIND_SETUP_BUFFER_STREAM, Packet};
+use openlink_proto::disco_session::{self as session, SESSION_STREAMING, StreamOffer};
+use openlink_proto::disco_video::{self, Picture, PictureConfig};
+use openlink_proto::reflect::{self, FovPort, FrameData, RenderPose, djb2};
+use openlink_proto::ripc::Capabilities;
+
+/// RUNTIMEIPC topics: on 0 the headset is the server, on 1 the PC is.
+const RIPC_REVERSE_TOPIC: u32 = 0;
+const RIPC_TOPIC: u32 = 1;
+/// The first stream channel's topic; channels are numbered in `SetupBufferStream` order.
+const FIRST_CHANNEL_TOPIC: u32 = 2;
+/// Capability ids the PC offers and confirms (as accepted on hardware).
+const OFFER_IDS: [u32; 6] = [2, 5, 4, 3, 6, 1];
+const CONFIRM_IDS: [u32; 6] = [1, 6, 3, 4, 5, 2];
+/// Pictures wait this long after the picture channel's buffer-pool handshake...
+const POOL_SETTLE_NS: u64 = 300_000_000;
+/// ...or at most this long after the picture topic is created.
+const PICTURE_TOPIC_SETTLE_NS: u64 = 4_000_000_000;
+
+/// Calls the headset makes on the PC's server, by name (the response type derives from it).
+const METHODS: [&str; 6] = [
+    "notifyClientIsReady",
+    "commandGotDelivered",
+    "sessionGotInvited",
+    "sessionInviteOkAck",
+    "gpuStreamChannelDidConnect",
+    "sessionClientDidTerminate",
+];
+
+/// Per-connection settings.
+#[derive(Clone)]
+pub struct Config {
+    /// The UUID advertised as `eiu` (16 bytes, and the same as text for the transport name).
+    pub uuid: [u8; 16],
+    pub uuid_text: String,
+    pub display_name: String,
+    pub offer: StreamOffer,
+    /// Answer the headset's pairing exchange (it then asks the user to confirm on the headset).
+    pub accept_pairing: bool,
+    /// Fresh per connection.
+    pub server_random: [u8; 32],
+    pub system_id: u64,
+    pub process_id: u32,
+}
+
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Config")
+            .field("offer", &self.offer)
+            .field("accept_pairing", &self.accept_pairing)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Things the caller may want to report.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    PairingRequested,
+    /// `ConcludePairing` result (2 = success).
+    PairingConcluded(Option<u32>),
+    SessionInvited {
+        session_type: u32,
+    },
+    PictureChannelReady,
+    Disconnected,
+    UnknownCall {
+        method: u32,
+    },
+}
+
+/// Field of view used until the invite gives the headset's own (one Quest 3's lens angles).
+pub fn default_fov() -> [FovPort; 2] {
+    [
+        FovPort::from_degrees(44.0, 55.0, 54.0, 40.0),
+        FovPort::from_degrees(44.0, 55.0, 40.0, 54.0),
+    ]
+}
+
+#[derive(Debug)]
+pub struct DiscoSession {
+    cfg: Config,
+    decoder: disco::Decoder,
+    channels: Vec<String>,
+    picture_topic: Option<u32>,
+    picture_topic_at: u64,
+    pool_handshake_at: Option<u64>,
+    mesh_sent: bool,
+    session_types: HashMap<Vec<u8>, u32>,
+    head: Option<RenderPose>,
+    fov: [FovPort; 2],
+    frame: u64,
+    events: Vec<Event>,
+}
+
+impl DiscoSession {
+    pub fn new(cfg: Config) -> Self {
+        Self {
+            cfg,
+            decoder: disco::Decoder::new(),
+            channels: Vec::new(),
+            picture_topic: None,
+            picture_topic_at: 0,
+            pool_handshake_at: None,
+            mesh_sent: false,
+            session_types: HashMap::new(),
+            head: None,
+            fov: default_fov(),
+            frame: 0,
+            events: Vec::new(),
+        }
+    }
+
+    /// Decrypted bytes from the headset; returns the encoded replies to send, in order.
+    pub fn receive(
+        &mut self,
+        data: &[u8],
+        now_ns: u64,
+    ) -> Result<Vec<u8>, openlink_proto::error::ProtoError> {
+        self.decoder.push(data);
+        let mut out = Vec::new();
+        while let Some(m) = self.decoder.next_message()? {
+            for r in self.handle(&m, now_ns) {
+                out.extend(r.encode());
+            }
+        }
+        Ok(out)
+    }
+
+    /// Events since the last call.
+    pub fn take_events(&mut self) -> Vec<Event> {
+        std::mem::take(&mut self.events)
+    }
+
+    /// The newest head pose from the tracking channel.
+    pub fn head_pose(&self) -> Option<RenderPose> {
+        self.head
+    }
+
+    /// Whether the headset is ready for pictures.
+    pub fn picture_ready(&self, now_ns: u64) -> bool {
+        self.picture_topic.is_some()
+            && (self
+                .pool_handshake_at
+                .is_some_and(|t| now_ns.saturating_sub(t) >= POOL_SETTLE_NS)
+                || now_ns.saturating_sub(self.picture_topic_at) >= PICTURE_TOPIC_SETTLE_NS)
+    }
+
+    /// One encoded picture message (HEVC access unit, side by side, bottom-up), carrying the
+    /// newest head pose. `None` until [`Self::picture_ready`].
+    pub fn picture(&mut self, access_unit: &[u8], now_ns: u64) -> Option<Vec<u8>> {
+        if !self.picture_ready(now_ns) {
+            return None;
+        }
+        let topic = self.picture_topic?;
+        let meta = disco_video::metadata_section(&reflect::frame_data(&FrameData {
+            render_pose: self.head,
+            fov: Some(self.fov),
+            present_index: self.frame,
+            target_deadline_s: 0.0,
+        }));
+        let body = Picture {
+            frame_id: self.frame,
+            sequence: self.frame,
+            timestamp_ns: now_ns,
+            metadata: &meta,
+            config: Some(PictureConfig {
+                width: self.cfg.offer.width as i32,
+                height: self.cfg.offer.height as i32,
+            }),
+            access_unit,
+        }
+        .encode()
+        .ok()?;
+        self.frame += 1;
+        Some(Message { topic, body }.encode())
+    }
+
+    fn channel_topic(&self, name: &str) -> Option<u32> {
+        let i = self.channels.iter().position(|c| c == name)?;
+        Some(FIRST_CHANNEL_TOPIC + i as u32)
+    }
+
+    fn handle(&mut self, m: &Message, now_ns: u64) -> Vec<Message> {
+        let reply = |body: Vec<u8>| {
+            vec![Message {
+                topic: m.topic,
+                body,
+            }]
+        };
+        if m.topic == STATE_TOPIC || m.topic == PAIRING_TOPIC {
+            return self.control(m, now_ns);
+        }
+        if m.topic >= STATE_TOPIC {
+            return Vec::new();
+        }
+        let b = &m.body;
+        if m.topic >= FIRST_CHANNEL_TOPIC && Some(m.topic) != self.picture_topic {
+            if disco_video::is_channel_handshake(b) {
+                let mut out = reply(b.clone());
+                if !self.mesh_sent && Some(m.topic) == self.channel_topic("MeshChannel") {
+                    self.mesh_sent = true;
+                    if let Ok(mesh) = reflect::rectify_mesh(
+                        0,
+                        self.cfg.offer.width as i32,
+                        self.cfg.offer.height as i32,
+                    ) {
+                        out.push(Message {
+                            topic: m.topic,
+                            body: disco_video::channel_payload(&mesh),
+                        });
+                    }
+                }
+                return out;
+            }
+            if Some(m.topic) == self.channel_topic("TrackingChannel") {
+                if let Some(pose) =
+                    disco_video::channel_body(b).and_then(|t| reflect::tracking_head_pose(t).ok())
+                {
+                    self.head = Some(pose);
+                }
+                return Vec::new();
+            }
+        }
+        // The picture channel's buffer-pool handshake: answer the first pass only.
+        if b.len() >= 60 && b[18] == 0x52 {
+            if self.pool_handshake_at.is_some() {
+                return Vec::new();
+            }
+            self.pool_handshake_at = Some(now_ns);
+            let mut a = b.clone();
+            a[18 + 37] = 1;
+            return reply(a);
+        }
+        let Ok(p) = Packet::decode(b) else {
+            return Vec::new();
+        };
+        if let Some(kind) = p.handshake_kind() {
+            return self.ripc_handshake(m.topic, kind, &p);
+        }
+        let Some(call) = p.call() else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let mut send = |topic: u32, r: Result<Packet, _>| {
+            if let Ok(r) = r {
+                out.push(Message {
+                    topic,
+                    body: r.encode(),
+                });
+            }
+        };
+        match call.kind {
+            KIND_LOOKUP => send(m.topic, disco_ripc::lookup_reply(&p)),
+            KIND_SETUP_BUFFER_STREAM => {
+                if let Ok(setup) = disco_ripc::parse_setup_buffer_stream(&p.body) {
+                    if setup.stream == "MeshChannel" {
+                        // A new streaming session numbers its channels afresh.
+                        self.channels.clear();
+                        self.mesh_sent = false;
+                    }
+                    self.channels.push(setup.stream.clone());
+                    send(
+                        m.topic,
+                        disco_ripc::setup_buffer_stream_reply(&p, &setup, 1),
+                    );
+                }
+            }
+            KIND_CALL if !call.from_server => {
+                let Some(name) = METHODS.iter().find(|n| djb2(n) == call.method) else {
+                    self.events.push(Event::UnknownCall {
+                        method: call.method,
+                    });
+                    return Vec::new();
+                };
+                send(m.topic, disco_ripc::call_success_reply(&p, name));
+                let handle = p.header[9..17].to_vec();
+                match *name {
+                    "sessionGotInvited" => {
+                        if let Ok(c) = disco_ripc::parse_call(&p.body)
+                            && let Ok(inv) = session::parse_invite(c.records)
+                        {
+                            if let Some(fov) = reflect::invite_lens_fov(&inv.records) {
+                                self.fov = fov;
+                            }
+                            self.session_types.insert(handle, inv.session_type);
+                            self.events.push(Event::SessionInvited {
+                                session_type: inv.session_type,
+                            });
+                            send(
+                                RIPC_TOPIC,
+                                session::invite_accepted(&p, &inv, &self.cfg.offer),
+                            );
+                        }
+                    }
+                    "sessionInviteOkAck"
+                        if self.session_types.get(&handle) == Some(&SESSION_STREAMING) =>
+                    {
+                        send(
+                            m.topic,
+                            session::gpu_stream_channel_did_create(&p, &self.cfg.offer),
+                        );
+                    }
+                    "sessionClientDidTerminate" => self.events.push(Event::Disconnected),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+
+    fn ripc_handshake(&mut self, topic: u32, kind: u16, p: &Packet) -> Vec<Message> {
+        let caps = match kind {
+            // The headset's offer (it is the client): answer with its ids and name.
+            1 => disco_ripc::decode_capabilities(&p.body).map(|peer| Capabilities {
+                ids: peer.ids,
+                system_id: self.cfg.system_id,
+                process_id: self.cfg.process_id,
+                transport_name: peer.transport_name,
+            }),
+            // The headset's answer to the PC's offer: confirm.
+            2 => Some(Capabilities::ids_only(CONFIRM_IDS.to_vec())),
+            _ => None,
+        };
+        caps.and_then(|c| disco_ripc::handshake(kind + 1, &c))
+            .map(|r| {
+                vec![Message {
+                    topic,
+                    body: r.encode(),
+                }]
+            })
+            .unwrap_or_default()
+    }
+
+    fn control(&mut self, m: &Message, now_ns: u64) -> Vec<Message> {
+        let Some(req) = disco::classify(m) else {
+            return Vec::new();
+        };
+        let body = match req {
+            ControlRequest::Connect => {
+                disco::connect_ack(&m.body, &self.cfg.uuid, &self.cfg.display_name).ok()
+            }
+            ControlRequest::ClockSync => disco::clock_sync_reply(&m.body, now_ns, now_ns).ok(),
+            ControlRequest::TopicCreate { index } => {
+                return self.topic_create(m, index, now_ns);
+            }
+            ControlRequest::Disconnect => {
+                self.events.push(Event::Disconnected);
+                Some(disco::ack(0x21))
+            }
+            ControlRequest::PairingRequest => {
+                self.events.push(Event::PairingRequested);
+                self.cfg.accept_pairing.then(|| disco::ack(0x11))
+            }
+            ControlRequest::ExchangingCert => self
+                .cfg
+                .accept_pairing
+                .then(|| disco::exchanging_cert_ack(&[], &[], &self.cfg.server_random)),
+            ControlRequest::AwaitingUser => self.cfg.accept_pairing.then(|| disco::ack(0x31)),
+            ControlRequest::ConcludePairing { result } => {
+                self.events.push(Event::PairingConcluded(result));
+                None
+            }
+            ControlRequest::Other { .. } => None,
+        };
+        body.map(|body| {
+            vec![Message {
+                topic: m.topic,
+                body,
+            }]
+        })
+        .unwrap_or_default()
+    }
+
+    fn topic_create(&mut self, m: &Message, index: u32, now_ns: u64) -> Vec<Message> {
+        let mfs = if index >= FIRST_CHANNEL_TOPIC {
+            1 << 20
+        } else {
+            32768
+        };
+        let Ok(ack) = disco::topic_create_ack(&m.body, mfs) else {
+            return Vec::new();
+        };
+        let mut out = vec![Message {
+            topic: STATE_TOPIC,
+            body: ack,
+        }];
+        // The picture channel's topic is created with these two flag bytes.
+        if index >= FIRST_CHANNEL_TOPIC && m.body[16] == 0x03 && m.body[17] == 0x11 {
+            self.picture_topic = Some(index);
+            self.picture_topic_at = now_ns;
+            self.pool_handshake_at = None;
+            self.events.push(Event::PictureChannelReady);
+        }
+        if index == RIPC_TOPIC {
+            let name = format!("highwind_FixedLan_{}", self.cfg.uuid_text);
+            let caps = Capabilities {
+                ids: OFFER_IDS.to_vec(),
+                system_id: self.cfg.system_id,
+                process_id: self.cfg.process_id,
+                transport_name: name.into_bytes(),
+            };
+            if let Some(p) = disco_ripc::handshake(1, &caps) {
+                out.push(Message {
+                    topic: RIPC_REVERSE_TOPIC,
+                    body: p.encode(),
+                });
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use openlink_proto::reflect::V0Struct;
+
+    fn cfg() -> Config {
+        Config {
+            uuid: [0x11; 16],
+            uuid_text: "11111111-1111-1111-1111-111111111111".into(),
+            display_name: "OpenLink".into(),
+            offer: StreamOffer::default(),
+            accept_pairing: true,
+            server_random: [7; 32],
+            system_id: 42,
+            process_id: 5,
+        }
+    }
+
+    fn control(topic: u32, version: u32, ty: u32, len: usize) -> Message {
+        let mut body = vec![0u8; len];
+        body[0..4].copy_from_slice(&version.to_le_bytes());
+        body[4..8].copy_from_slice(&ty.to_le_bytes());
+        Message { topic, body }
+    }
+
+    fn decode_all(bytes: &[u8]) -> Vec<Message> {
+        let mut d = disco::Decoder::new();
+        d.push(bytes);
+        std::iter::from_fn(|| d.next_message().unwrap()).collect()
+    }
+
+    fn topic_create(index: u32, picture: bool) -> Message {
+        let mut m = control(STATE_TOPIC, 2, 0x50, 56);
+        m.body[44..48].copy_from_slice(&index.to_le_bytes());
+        if picture {
+            m.body[16] = 0x03;
+            m.body[17] = 0x11;
+        }
+        m
+    }
+
+    fn call(kind: u32, method: u32, body: Vec<u8>) -> Message {
+        let mut h = vec![0u8; 32];
+        h[0] = 0x3e;
+        h[1..5].copy_from_slice(&kind.to_le_bytes());
+        h[5..9].copy_from_slice(&(body.len() as u32).to_le_bytes());
+        h[9] = 0x99;
+        h[22..26].copy_from_slice(&method.to_le_bytes());
+        Message {
+            topic: RIPC_TOPIC,
+            body: Packet { header: h, body }.encode(),
+        }
+    }
+
+    fn setup(stream: &str) -> Message {
+        let mut inner = Vec::new();
+        for s in ["LinkStreamingClient", "LinkDiscoServer", stream] {
+            inner.push(s.len() as u8);
+            inner.extend(s.as_bytes());
+        }
+        inner.extend([2u8, 0]);
+        let mut body = vec![(inner.len() * 2) as u8];
+        body.extend(inner);
+        call(KIND_SETUP_BUFFER_STREAM, 0, body)
+    }
+
+    #[test]
+    fn connect_clock_and_ripc_offer() {
+        let mut s = DiscoSession::new(cfg());
+        let mut wire = control(STATE_TOPIC, 2, 0x10, 208).encode();
+        wire.extend(control(STATE_TOPIC, 1, 0x30, 16).encode());
+        wire.extend(topic_create(1, false).encode());
+        let out = decode_all(&s.receive(&wire, 1000).unwrap());
+        assert_eq!(out.len(), 4);
+        assert_eq!(out[0].kind(), Some((2, 0x11)));
+        assert_eq!(&out[0].body[16..32], &[0x11; 16]);
+        assert_eq!(out[1].kind(), Some((1, 0x31)));
+        assert_eq!(&out[1].body[16..24], &1000u64.to_le_bytes());
+        assert_eq!(out[2].kind(), Some((2, 0x51)));
+        assert_eq!(out[3].topic, RIPC_REVERSE_TOPIC);
+        let p = Packet::decode(&out[3].body).unwrap();
+        assert_eq!(p.handshake_kind(), Some(1));
+        let caps = disco_ripc::decode_capabilities(&p.body).unwrap();
+        assert_eq!(caps.ids, OFFER_IDS);
+        assert!(caps.transport_name.ends_with(b"-111111111111"));
+    }
+
+    #[test]
+    fn pairing_is_answered_only_when_accepted() {
+        let wire = [
+            control(PAIRING_TOPIC, 3, 0x10, 40).encode(),
+            control(PAIRING_TOPIC, 1, 0x20, 304).encode(),
+            control(PAIRING_TOPIC, 1, 0x30, 8).encode(),
+        ]
+        .concat();
+        let mut s = DiscoSession::new(cfg());
+        let out = decode_all(&s.receive(&wire, 0).unwrap());
+        assert_eq!(out.len(), 3);
+        assert_eq!(&out[1].body[16..48], &[7; 32]);
+        assert_eq!(s.take_events(), vec![Event::PairingRequested]);
+        let mut c = cfg();
+        c.accept_pairing = false;
+        let mut s = DiscoSession::new(c);
+        assert!(s.receive(&wire, 0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn streaming_session_reaches_pictures() {
+        let mut s = DiscoSession::new(cfg());
+        // Invite to a streaming session.
+        let mut inv = V0Struct::new();
+        inv.raw("::xrs::XrsSessionType", "sessionType", &3u32.to_le_bytes());
+        let mut msg = V0Struct::new();
+        msg.nested("::xrs::XrsInvite", "invite", &inv)
+            .raw(
+                "::xrs::XrsSessionFeatures",
+                "inviteSessionFeatures",
+                &[0; 4],
+            )
+            .raw("::xrs::XrsChannelInfoList", "clientChannelInfo", &[0; 4]);
+        let mut body = vec![1u8, 0];
+        body.extend(djb2("sessionGotInvited").to_le_bytes());
+        body.extend(0u32.to_le_bytes());
+        body.extend(msg.body());
+        let out = decode_all(
+            &s.receive(
+                &call(KIND_CALL, djb2("sessionGotInvited"), body).encode(),
+                0,
+            )
+            .unwrap(),
+        );
+        assert_eq!(out.len(), 2, "reply and sessionInviteAccepted");
+        let ev = Packet::decode(&out[1].body).unwrap().call().unwrap();
+        assert_eq!(ev.method, djb2("sessionInviteAccepted"));
+
+        let mut ack = vec![1u8, 0];
+        ack.extend(djb2("sessionInviteOkAck").to_le_bytes());
+        ack.extend([0u8; 8]);
+        let out = decode_all(
+            &s.receive(
+                &call(KIND_CALL, djb2("sessionInviteOkAck"), ack).encode(),
+                0,
+            )
+            .unwrap(),
+        );
+        assert_eq!(out.len(), 2, "reply and gpuStreamChannelDidCreate");
+
+        // Channels: mesh first (topic 2), tracking second (topic 3) here.
+        let wire = [
+            setup("MeshChannel").encode(),
+            setup("TrackingChannel").encode(),
+        ]
+        .concat();
+        assert_eq!(decode_all(&s.receive(&wire, 0).unwrap()).len(), 2);
+        let mut hs = vec![0u8; 30];
+        hs[18] = 3;
+        let out = decode_all(
+            &s.receive(&Message { topic: 2, body: hs }.encode(), 0)
+                .unwrap(),
+        );
+        assert_eq!(out.len(), 2, "echo and mesh");
+        assert!(disco_video::channel_body(&out[1].body).is_some());
+
+        // Picture topic, then pool handshake, then pictures after the settle time.
+        assert!(s.picture(&[0, 0, 0, 1], 0).is_none());
+        s.receive(&topic_create(15, true).encode(), 0).unwrap();
+        let mut pool = vec![0u8; 80];
+        pool[18] = 0x52;
+        let out = decode_all(
+            &s.receive(
+                &Message {
+                    topic: 1,
+                    body: pool.clone(),
+                }
+                .encode(),
+                10,
+            )
+            .unwrap(),
+        );
+        assert_eq!(out[0].body[55], 1);
+        assert!(
+            s.receive(
+                &Message {
+                    topic: 1,
+                    body: pool
+                }
+                .encode(),
+                20
+            )
+            .unwrap()
+            .is_empty()
+        );
+        assert!(s.picture(&[0, 0, 0, 1], 100).is_none());
+        let pic = decode_all(&s.picture(&[0, 0, 0, 1, 0x40], POOL_SETTLE_NS + 10).unwrap());
+        assert_eq!(pic[0].topic, 15);
+        assert!(pic[0].body.ends_with(&[0, 0, 0, 1, 0x40]));
+        assert!(s.take_events().contains(&Event::PictureChannelReady));
+    }
+
+    #[test]
+    fn unknown_calls_are_reported_not_answered() {
+        let mut s = DiscoSession::new(cfg());
+        let body = vec![1u8, 0, 1, 2, 3, 4, 0, 0, 0, 0];
+        assert!(
+            s.receive(&call(KIND_CALL, 0x1234, body).encode(), 0)
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(s.take_events(), vec![Event::UnknownCall { method: 0x1234 }]);
+    }
+}
