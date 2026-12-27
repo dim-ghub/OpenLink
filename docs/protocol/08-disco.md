@@ -8,6 +8,88 @@ transport, session setup and channel handshakes are not yet in this repository.
 **Markers:** **[V]** confirmed on one Quest 3 (December 2026 firmware) from a test server;
 **[I]** inferred from the headset's library.
 
+## Session (summary)
+
+Everything below was enough to reach streaming with a test server. **[V]** unless marked.
+
+1. **Discovery.** The PC advertises `_metaal_sp_v1._tcp`. TXT keys:
+   - `tt=tcp`
+   - `etn=HighwindService`: any other name makes the headset report an incompatible type.
+   - `etv`: a dotted version.
+   - `ein`: the display name.
+   - `eiu`: a UUID.
+   - `ovrservice_version`: the host app version.
+
+   Headsets on this firmware do not list PCs that only advertise `_oculusal_sp_v2`.
+2. **TLS.** The same TLS 1.2 handshake as `openlink-tls` (the same suite, a client certificate),
+   but over a single TCP connection.
+3. **Commlib framing.** Each message is a `u32be length, u32be topic` header followed by the body.
+   Bodies on the control topics start `u32le version, u32le type`. The control topics are:
+
+   | topic | role |
+   |---|---|
+   | `0xcd` (205) | state |
+   | `0xce` | commlib control |
+   | `206` | pairing |
+
+   On the state topic:
+   - `ConnectReq` is v2 `0x10`, 208 bytes. The reply is `ConnectAck`, v2 `0x11`, 176 bytes,
+     within 2 s. Its fields are the UUID at 16 (it must equal the advertised `eiu`), the host name
+     at 32, the service name `HighwindService` at 96, and bytes 184..200 of the request echoed at
+     160.
+   - Clock sync: v1 `0x30` arrives about once a second. The reply is `0x31` with the headset's
+     `t0` and the PC's receive and send times, in nanoseconds.
+   - Topic create: v2 `0x50`, 56 bytes. The reply is v2 `0x51`, 48 bytes: the first 40 request
+     bytes echoed, then `u32 maxFragmentSize` (it must be greater than 7, or the headset's process
+     aborts), then `u32 topic index`.
+   - Disconnect: v1 `0x20`; the reply is `0x21`.
+4. **Pairing (topic 206).**
+   - `PairingReq` v3 `0x10` → `PairingAck` v1 `0x11`.
+   - `ExchangingCert` v1 `0x20` → `ExchangingCertAck` `0x21`, laid out as
+     `u32 metaLen, u32 sigLen, meta, sig, 32-byte server random`. Empty meta and signature are
+     accepted; the headset then asks for manual code confirmation.
+   - `AwaitingUser` `0x30` → `0x31`.
+   - The headset ends the exchange with `ConcludePairing` `0x41`.
+   - The headset shows a 64-bit code. How it is derived from the two certificates is not yet
+     reproduced.
+5. **RUNTIMEIPC over commlib.** Topics 0 and 1 carry RUNTIMEIPC (see `07-runtimeipc.md`), each
+   message prefixed by `u16 0, u32 header size, u32 0, u64 body size`.
+   - The capability handshake: the headset sends kind 1, the PC replies kind 2 with the same
+     fields, and the headset confirms with kind 3.
+   - Calls use the version-0 encoding. A reply's type is the method name, capitalised, followed by
+     `Response`, with `bool success`.
+   - Events from the PC are kind 11, laid out as
+     `u16 1, djb2(event), djb2(payload type), records`.
+6. **Session start.**
+   - The headset calls `sessionGotInvited` with `InviteMessage`: `invite`,
+     `inviteSessionFeatures`, `deviceConfig` and `clientChannelInfo`.
+   - The PC replies, then posts the `sessionInviteAccepted` event with `InviteOkMessage`:
+     `inviteOk`, `inviteSessionFeatures` and `hostChannelInfo`.
+   - The features and channel list must repeat the invite's. With an empty feature list the
+     headset uses an older tracking call that fails with `XRS_RESULT_UNSUPPORTED`.
+   - `inviteOk` includes `videoCodec` (2 bytes), `adapterType` (2 = Wi-Fi), `initialRefreshRate`,
+     `numberOfSlices` and `transmissionType = "AIRLINK_DISCO"`.
+7. **Stream channels.**
+   - The headset sets up one buffer stream per channel through `SetupBufferStream` calls. Each
+     gets a commlib topic, numbered in setup order from 2: mesh, audio, audio control, haptics,
+     hands, skeleton, user settings, camera, input control, tracking, device input, runtime IPC,
+     KPI, and last the picture channel.
+   - Every channel topic opens with a 30-byte handshake, which the PC echoes.
+   - The picture channel's buffer-pool handshake is answered once: the first message is echoed,
+     and the second, the final pass, is not.
+   - After `sessionInviteOkAck` for the streaming session, the PC posts
+     `gpuStreamChannelDidCreate`: `width`, `height`, `imageSize` and `encoderConfig` (`numSlices`,
+     `codec`, `fps`, and so on).
+8. **Video packets** on the picture channel's topic:
+   - Header: `u8 0, u8 0, u8 header length, u16 flags`, then LEB128 frame id, sequence, timestamp
+     (ns) and `0`.
+   - With flag `0x01`, a LEB128 metadata length.
+   - With flags `0x200 | 0x400`, a count of 1, a length and a Thrift-compact config of six i32
+     fields. The observed values are 0, width, height, 2, 2 and 1; their meanings are unknown
+     **[I]**.
+   - Then the metadata: `u32 0` followed by an `XrsFrameData` message (below), then the HEVC
+     access unit.
+
 ## RuntimeReflect
 
 Typed messages are serialized with a reflection library. Hashes are djb2 (`h = h * 33 + byte`,
