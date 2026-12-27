@@ -29,8 +29,7 @@ Everything below was enough to reach streaming with a test server. **[V]** unles
    | topic | role |
    |---|---|
    | `0xcd` (205) | state |
-   | `0xce` | commlib control |
-   | `206` | pairing |
+   | `0xce` (206) | pairing |
 
    On the state topic:
    - `ConnectReq` is v2 `0x10`, 208 bytes. The reply is `ConnectAck`, v2 `0x11`, 176 bytes,
