@@ -18,17 +18,53 @@ pub const INSTANCE: &str = "OpenLink";
 pub const HOST: &str = "openlink.local";
 pub const SERVICE_V2: &str = "_oculusal_sp_v2._tcp.local";
 pub const SERVICE_V1: &str = "_oculusal_sp._tcp.local";
+/// The service headsets on December 2026 firmware browse (`docs/protocol/08-disco.md`).
+pub const SERVICE_DISCO: &str = "_metaal_sp_v1._tcp.local";
+/// The endpoint type a Disco headset accepts; any other value makes it report the PC as
+/// incompatible.
+pub const DISCO_ENDPOINT_TYPE: &str = "HighwindService";
 
 const TTL_PTR: u32 = 4500;
 const TTL_SRV: u32 = 120;
 const TTL_TXT: u32 = 4500;
 const TTL_HOST: u32 = 60;
 
-/// One advertised service and the port the headset should connect to.
+/// One advertised service, the port the headset should connect to and its TXT record data.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Service {
     pub name: &'static str,
     pub port: u16,
+    pub txt: Vec<u8>,
+}
+
+/// TXT record data: each `key=value` as a length-prefixed string. `None` if one is longer
+/// than 255 bytes.
+pub fn txt_data(pairs: &[(&str, &str)]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    for (k, v) in pairs {
+        let item = format!("{k}={v}");
+        out.push(u8::try_from(item.len()).ok()?);
+        out.extend_from_slice(item.as_bytes());
+    }
+    Some(out)
+}
+
+/// The Disco service on `port`. `uuid` (lower-case hyphenated) must be the one the server
+/// later sends in its `ConnectAck`; `display_name` is shown in the headset's PC list.
+pub fn disco_service(port: u16, uuid: &str, display_name: &str, version: &str) -> Option<Service> {
+    Some(Service {
+        name: SERVICE_DISCO,
+        port,
+        txt: txt_data(&[
+            ("tt", "tcp"),
+            ("etn", DISCO_ENDPOINT_TYPE),
+            ("etv", version),
+            ("ein", display_name),
+            ("eiu", uuid),
+            ("ovrservice_version", version),
+            ("vpn_detected", "0"),
+        ])?,
+    })
 }
 
 /// What this server advertises.
@@ -44,10 +80,12 @@ impl Advertisement {
         let mut services = vec![Service {
             name: SERVICE_V2,
             port,
+            txt: Vec::new(),
         }];
         services.extend(legacy_port.map(|port| Service {
             name: SERVICE_V1,
             port,
+            txt: Vec::new(),
         }));
         Self { address, services }
     }
@@ -138,7 +176,7 @@ impl Responder {
                 },
             ));
             m.additionals
-                .push(rec(&full, ttl(TTL_TXT), RData::Txt(vec![])));
+                .push(rec(&full, ttl(TTL_TXT), RData::Txt(s.txt.clone())));
         }
         m.additionals
             .push(rec(HOST, ttl(TTL_HOST), RData::A(self.ad.address)));
@@ -229,6 +267,34 @@ mod tests {
             [m.answers[0].ttl, m.additionals[0].ttl, m.additionals[2].ttl],
             [4500, 120, 60]
         );
+    }
+
+    #[test]
+    fn disco_service_carries_its_txt() {
+        let svc = disco_service(
+            47002,
+            "00000000-0000-4000-8000-000000000001",
+            "OpenLink",
+            "1.0.0",
+        )
+        .unwrap();
+        let r = Responder::new(Advertisement {
+            address: Ipv4Addr::new(192, 0, 2, 10),
+            services: vec![svc],
+        });
+        let m = Message::decode(&r.handle(&query(&[(SERVICE_DISCO, TYPE_PTR)])).unwrap()).unwrap();
+        assert_eq!(
+            m.answers[0].data,
+            RData::Ptr("OpenLink._metaal_sp_v1._tcp.local".into())
+        );
+        let RData::Txt(t) = &m.additionals[1].data else {
+            panic!("TXT expected")
+        };
+        assert_eq!(&t[..7], b"\x06tt=tcp");
+        let text = String::from_utf8_lossy(t);
+        assert!(text.contains("etn=HighwindService"));
+        assert!(text.contains("eiu=00000000-0000-4000-8000-000000000001"));
+        assert!(txt_data(&[("k", &"x".repeat(300))]).is_none());
     }
 
     #[test]
