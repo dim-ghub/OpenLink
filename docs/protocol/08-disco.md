@@ -84,7 +84,7 @@ Everything below was enough to reach streaming with a test server. **[V]** unles
      (ns) and `0`.
    - With flag `0x01`, a LEB128 metadata length.
    - With flags `0x200 | 0x400`, a count of 1, a length and a Thrift-compact config of six i32
-     fields. The observed values are 0, width, height, 2, 2 and 1; their meanings are unknown
+     fields. The values shown on hardware were 0, width, height, 2, 2 and 1; the fixed ones' meanings are unknown
      **[I]**.
    - Then the metadata: `u32 0` followed by an `XrsFrameData` message (below), then the HEVC
      access unit.
