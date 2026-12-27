@@ -536,6 +536,55 @@ pub fn rectify_mesh(id: u32, width: i32, height: i32) -> Result<Vec<u8>, ProtoEr
     Ok(out)
 }
 
+/// Encodes an `XrsRigidBodyPose` (version 2) with zero velocities and accelerations.
+fn v2_rigid_body(pose: &RenderPose) -> Vec<u8> {
+    let mut f = Vec::new();
+    for _ in 0..4 {
+        put_v2_struct(&mut f, &[0u8; 12]);
+    }
+    let mut rp = Vec::new();
+    let q: Vec<u8> = pose
+        .orientation
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    put_v2_struct(&mut rp, &q);
+    let t: Vec<u8> = pose
+        .translation
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    put_v2_struct(&mut rp, &t);
+    put_v2_padding(&mut rp, 4);
+    rp.extend(pose.time_s.to_le_bytes());
+    put_v2_struct(&mut f, &rp);
+    let mut out = Vec::new();
+    put_v2_struct(&mut out, &f);
+    out
+}
+
+/// Encodes the leading members of an `XrsDiscoTracking` message (tracking entries with their
+/// status flags, then the head pose), as a simulated headset sends it. For tests.
+pub fn tracking_message(
+    entries: &[(RenderPose, u32)],
+    head: &RenderPose,
+) -> Result<Vec<u8>, ProtoError> {
+    let bodies: Vec<Vec<u8>> = entries
+        .iter()
+        .map(|(p, flags)| {
+            let mut e = v2_rigid_body(p);
+            e.extend(flags.to_le_bytes());
+            e
+        })
+        .collect();
+    let mut f = Vec::new();
+    put_v2_struct_array(&mut f, &bodies)?;
+    f.extend(v2_rigid_body(head));
+    let mut msg = Vec::new();
+    put_v2_struct(&mut msg, &f);
+    Ok(msg)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -630,32 +679,6 @@ mod tests {
         assert!(V2Reader::new(&[0x80, 0x80]).varint().is_err());
     }
 
-    fn rigid_body(pose: &RenderPose) -> Vec<u8> {
-        let mut f = Vec::new();
-        for _ in 0..4 {
-            put_v2_struct(&mut f, &[0u8; 12]);
-        }
-        let mut rp = Vec::new();
-        let q: Vec<u8> = pose
-            .orientation
-            .iter()
-            .flat_map(|v| v.to_le_bytes())
-            .collect();
-        put_v2_struct(&mut rp, &q);
-        let t: Vec<u8> = pose
-            .translation
-            .iter()
-            .flat_map(|v| v.to_le_bytes())
-            .collect();
-        put_v2_struct(&mut rp, &t);
-        put_v2_padding(&mut rp, 4);
-        rp.extend(pose.time_s.to_le_bytes());
-        put_v2_struct(&mut f, &rp);
-        let mut out = Vec::new();
-        put_v2_struct(&mut out, &f);
-        out
-    }
-
     #[test]
     fn tracking_head_pose_skips_entries() {
         let head = RenderPose {
@@ -669,18 +692,20 @@ mod tests {
             time_s: 3.0,
         };
         let entry = {
-            let mut e = rigid_body(&other);
+            let mut e = v2_rigid_body(&other);
             e.extend(7u32.to_le_bytes()); // statusFlags
             e
         };
         let mut f = Vec::new();
         put_v2_struct_array(&mut f, &[entry.clone(), entry.clone(), entry]).unwrap();
-        f.extend(rigid_body(&head));
+        f.extend(v2_rigid_body(&head));
         f.extend(123u64.to_le_bytes()); // a later member, ignored
         let mut msg = Vec::new();
         put_v2_struct(&mut msg, &f);
         // The rigid-body header is 96 bytes, as on the wire.
-        assert_eq!(&rigid_body(&head)[..2], &[0xc0, 0x01]);
+        assert_eq!(&v2_rigid_body(&head)[..2], &[0xc0, 0x01]);
+        let built = tracking_message(&[(other, 7); 3], &head).unwrap();
+        assert_eq!(tracking_head_pose(&built).unwrap(), head);
         assert_eq!(tracking_head_pose(&msg).unwrap(), head);
         assert!(tracking_head_pose(&msg[..msg.len() / 2]).is_err());
     }

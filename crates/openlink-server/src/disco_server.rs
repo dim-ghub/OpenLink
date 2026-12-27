@@ -595,6 +595,21 @@ mod tests {
         assert_eq!(out.len(), 2, "echo and mesh");
         assert!(disco_video::channel_body(&out[1].body).is_some());
 
+        // A tracking message on the tracking channel (topic 3) gives the head pose.
+        let head = RenderPose {
+            orientation: [0.0, 0.0, 0.0, 1.0],
+            translation: [0.0, 1.6, 0.0],
+            time_s: 12.5,
+        };
+        let msg = reflect::tracking_message(&[(head, 0)], &head).unwrap();
+        let wire = Message {
+            topic: 3,
+            body: disco_video::channel_payload(&msg),
+        };
+        assert!(s.receive(&wire.encode(), 0).unwrap().is_empty());
+        assert_eq!(s.head_pose(), Some(head));
+        assert!(s.take_events().contains(&Event::HeadTracking));
+
         // Picture topic, then pool handshake, then pictures after the settle time.
         assert!(s.picture(&[0, 0, 0, 1], 0).is_none());
         s.receive(&topic_create(15, true).encode(), 0).unwrap();
