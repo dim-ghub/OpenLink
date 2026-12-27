@@ -403,6 +403,7 @@ fn report(ev: &Event, out: &mut impl Write) {
             return;
         }
         Event::PictureChannelReady => "Picture channel ready.",
+        Event::HeadTracking => "Head tracking received.",
         Event::Disconnected => "The headset ended the session.",
     };
     let _ = writeln!(out, "{line}");
