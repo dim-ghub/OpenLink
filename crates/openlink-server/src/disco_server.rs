@@ -1,9 +1,10 @@
 //! Sans-IO Disco session: decrypted commlib messages in, replies and picture packets out.
 //!
 //! Follows `docs/protocol/08-disco.md` (Session). No sockets, clocks or randomness: the caller
-//! passes the time and the per-connection random values. Verification: the same sequence of
-//! replies, driven by a scratch test server, took one Quest 3 (December 2026 firmware) to a
-//! displayed picture; this module itself is covered by unit tests with a simulated headset only.
+//! passes the time and the per-connection random values. Verification: unit tests with a simulated
+//! headset, an offline replay of a recorded hardware session, and one hardware run through
+//! `disco_cmd::serve_connection` (one Quest 3, December 2026 firmware: pairing request answered,
+//! moving pictures shown at 72 Hz; whether the head pose reached the pictures was not checked).
 //!
 //! Pairing: the headset shows a code and asks the user to confirm on the headset. How the code is
 //! derived is not reproduced, so the PC cannot show it; [`Config::accept_pairing`] decides

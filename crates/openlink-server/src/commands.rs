@@ -48,6 +48,27 @@ fn execute(
             port,
             legacy_port,
         } => advertise(*address, *port, *legacy_port, out, err),
+        Command::Disco {
+            address,
+            port,
+            video,
+            accept_pairing,
+            refresh_hz,
+            width,
+            height,
+        } => crate::disco_cmd::disco(
+            &crate::disco_cmd::DiscoArgs {
+                address: *address,
+                port: *port,
+                video: video.clone(),
+                accept_pairing: *accept_pairing,
+                refresh_hz: *refresh_hz,
+                width: *width,
+                height: *height,
+            },
+            out,
+            err,
+        ),
         Command::InspectFrames { hex } => match decode_hex(hex) {
             Ok(bytes) => inspect_frames(&bytes, out, err),
             Err(msg) => {
@@ -68,6 +89,7 @@ fn execute(
                 | Command::Ctl { .. }
                 | Command::Forget
                 | Command::InspectFrames { .. }
+                | Command::Disco { .. }
                 | Command::Advertise { .. } => {
                     unreachable!("handled above")
                 }
