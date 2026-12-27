@@ -4,7 +4,8 @@
 //! passes the time and the per-connection random values. Verification: unit tests with a simulated
 //! headset, an offline replay of a recorded hardware session, and one hardware run through
 //! `disco_cmd::serve_connection` (one Quest 3, December 2026 firmware: pairing request answered,
-//! moving pictures shown at 72 Hz; whether the head pose reached the pictures was not checked).
+//! moving pictures shown at 72 Hz, head poses decoded from the tracking channel and carried in the
+//! pictures).
 //!
 //! Pairing: the headset shows a code and asks the user to confirm on the headset. How the code is
 //! derived is not reproduced, so the PC cannot show it; [`Config::accept_pairing`] decides
@@ -77,6 +78,8 @@ pub enum Event {
         session_type: u32,
     },
     PictureChannelReady,
+    /// The first head pose arrived on the tracking channel (pictures carry it from now on).
+    HeadTracking,
     Disconnected,
     UnknownCall {
         method: u32,
@@ -231,6 +234,9 @@ impl DiscoSession {
                 if let Some(pose) =
                     disco_video::channel_body(b).and_then(|t| reflect::tracking_head_pose(t).ok())
                 {
+                    if self.head.is_none() {
+                        self.events.push(Event::HeadTracking);
+                    }
                     self.head = Some(pose);
                 }
                 return Vec::new();
