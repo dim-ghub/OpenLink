@@ -332,6 +332,9 @@ pub fn serve_connection(
     let mut session = DiscoSession::new(cfg);
     s.set_read_timeout(Some(Duration::from_millis(2)))
         .map_err(io)?;
+    // A headset that stops reading must not block this loop (and Ctrl-C) forever.
+    s.set_write_timeout(Some(Duration::from_secs(5)))
+        .map_err(io)?;
     let period = Duration::from_secs(1) / refresh_hz;
     let mut next_picture = Instant::now();
     let mut sent = 0u64;
