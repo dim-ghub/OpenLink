@@ -7,6 +7,7 @@ status table is in the [README](../README.md).
 
 | Area | State |
 | --- | --- |
+| Headsets on December 2026 firmware (Disco) | `openlink disco` plays an HEVC file; its session code streamed at 72 Hz to one Quest 3 with a trusted test identity. Not yet: pairing a new headset end to end, the SteamVR driver, controllers, audio. See `docs/protocol/08-disco.md` |
 | Games through the Linux driver on a headset | Driver runs in SteamVR with a stand-in server; needs a headset run |
 | Reconnecting after a dropped link (`openlink run`) | Built (bounded backoff, fresh pairing handshake per attempt); untested on hardware |
 | Predicted (P) pictures | Default in the driver; the metadata flags for them are unconfirmed |
@@ -23,6 +24,13 @@ status table is in the [README](../README.md).
 | USB (Link cable) | Not planned; Air Link is the target |
 
 ## Findings
+
+### December 2026 firmware lists only Disco PCs
+
+Headsets on firmware from December 2026 list new PCs only if they advertise `_metaal_sp_v1`
+(Disco), and then talk a different protocol over one TLS connection. The older streaming session
+still serves a headset that already remembers the PC. Everything above that concerns the older
+session (slices, topic `0x07`, `--floor`) does not apply to Disco yet.
 
 ### One frame per picture
 
