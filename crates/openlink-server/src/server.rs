@@ -65,6 +65,8 @@ pub struct Options {
     pub show_input: bool,
     /// Stream SteamVR through the OpenLink driver instead of `video` or the test pattern.
     pub steamvr: bool,
+    /// With `steamvr`: start SteamVR when a headset connects and its driver is not connected.
+    pub launch_steamvr: bool,
 }
 
 /// Switches a running [`serve`] reads.
@@ -245,7 +247,8 @@ impl Source {
                 opts.width,
                 opts.height,
             );
-            let feed = DriverFeed::start(&crate::driver_link_io::default_dir()?, settings)?;
+            let mut feed = DriverFeed::start(&crate::driver_link_io::default_dir()?, settings)?;
+            feed.set_launch_steamvr(opts.launch_steamvr);
             return Ok(Source::Driver(Box::new(feed)));
         }
         if let Some(path) = &opts.video {
@@ -605,6 +608,11 @@ pub fn serve_connection(
         .map_err(|e| format!("TLS handshake: {e}"))?;
     tracing::info!("headset connected (TLS established)");
     notify(Notice::Connected);
+    if let Source::Driver(feed) = &mut *source {
+        if let Some(line) = feed.launch_steamvr_if_needed(Instant::now()) {
+            notify(Notice::Line(line));
+        }
+    }
     source.set_link_state(LinkState::Starting);
     let mut session = DiscoSession::new(cfg);
     s.set_read_timeout(Some(Duration::from_millis(2)))

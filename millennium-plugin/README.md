@@ -39,13 +39,12 @@ open (`$XDG_STATE_HOME/openlink/control.sock`, by default `~/.local/state/openli
   headset may pair. On the Quest, open Quick Settings, then Quest Link (Air Link), pick OpenLink and
   confirm the code the headset shows. When a new headset asks to pair while pairing is not allowed, a
   Steam notification opens the panel.
-- **Afterwards:** the server waits for paired headsets whenever Steam runs, in SteamVR mode. Connect the
-  headset, then start SteamVR (or a VR game): the driver shows SteamVR on the headset. The server must be
-  running before SteamVR starts.
+- **Afterwards:** the server waits for paired headsets whenever Steam runs. Connect the headset from
+  Quest Link and SteamVR starts on its own; VR games can then be started from Steam as usual.
 - **Settings:** start with Steam and refresh rate. Restart the server from the panel after changing the
   refresh rate.
 
-Without the plugin, the same mode works from a terminal: run `openlink service --steamvr`, then from a second terminal
+Without the plugin, the same mode works from a terminal: run `openlink service --steamvr --launch-steamvr`, then from a second terminal
 `openlink ctl status`, `openlink ctl pair`, `openlink ctl cancel` and `openlink ctl stop`. Each prints one
 line of JSON.
 

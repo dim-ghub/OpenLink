@@ -136,6 +136,10 @@ pub struct DriverFeed {
     /// The size mismatch has been reported.
     size_reported: bool,
     pictures: u64,
+    /// Start SteamVR when a headset connects without the driver (`--launch-steamvr`).
+    launch_steamvr: bool,
+    /// When SteamVR was last started.
+    launched: Option<Instant>,
 }
 
 impl DriverFeed {
@@ -153,6 +157,8 @@ impl DriverFeed {
             tracking_sent: None,
             size_reported: false,
             pictures: 0,
+            launch_steamvr: false,
+            launched: None,
         })
     }
 
@@ -162,6 +168,25 @@ impl DriverFeed {
 
     pub fn connected(&self) -> bool {
         self.link.connected()
+    }
+
+    pub fn set_launch_steamvr(&mut self, on: bool) {
+        self.launch_steamvr = on;
+    }
+
+    /// Starts SteamVR if that is enabled, the driver is not connected and no start was tried
+    /// recently ([`crate::steamvr_launch`]). Returns a line for the console when it acted.
+    pub fn launch_steamvr_if_needed(&mut self, now: Instant) -> Option<String> {
+        if !self.launch_steamvr
+            || !crate::steamvr_launch::should_launch(self.connected(), self.launched, now)
+        {
+            return None;
+        }
+        self.launched = Some(now);
+        Some(match crate::steamvr_launch::launch() {
+            Ok(()) => "Starting SteamVR.".into(),
+            Err(e) => format!("Could not start SteamVR: {e}"),
+        })
     }
 
     /// Pictures received from the driver and kept (some may have been replaced by newer ones).

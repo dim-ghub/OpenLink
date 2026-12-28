@@ -17,6 +17,7 @@ pub mod keystore;
 pub mod mdns_io;
 pub mod server;
 pub mod service;
+pub mod steamvr_launch;
 
 use std::process::ExitCode;
 

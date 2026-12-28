@@ -117,7 +117,8 @@ openlink run
 `openlink run` waits for a paired headset, serves it again each time it reconnects, and stops with
 Ctrl-C. Both show a moving test pattern (or a file given with `--video`). With `--steamvr` they
 stream SteamVR instead: start the server first, then SteamVR, so the driver reads the picture size,
-refresh rate and bit rate the server offers the headset.
+refresh rate and bit rate the server offers the headset. Add `--launch-steamvr` and the server
+starts SteamVR itself when a headset connects (the Steam plugin does this).
 
 Other useful commands:
 
@@ -134,6 +135,8 @@ Common options for `pair` and `run`:
 | `--refresh-hz 72\|80\|90\|120` | Display refresh rate |
 | `--bitrate-mbps N` | Test pattern bit rate |
 | `--show-input` | Print controller buttons and touches as they change |
+| `--steamvr` | Stream SteamVR instead of the test pattern |
+| `--launch-steamvr` | With `--steamvr`: start SteamVR when a headset connects |
 
 `openlink help run` lists every option.
 

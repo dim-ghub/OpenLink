@@ -55,6 +55,10 @@ pub struct StreamArgs {
     /// reads the picture size, refresh rate and bit rate.
     #[arg(long)]
     pub steamvr: bool,
+    /// With --steamvr: start SteamVR (through Steam) when a headset connects and SteamVR is not
+    /// running yet.
+    #[arg(long, requires = "steamvr")]
+    pub launch_steamvr: bool,
     /// ffmpeg HEVC encoder for the test pattern: `hevc_vaapi` (GPU) or `libx265` (software).
     #[arg(long, default_value = "hevc_vaapi")]
     pub codec: String,
@@ -104,6 +108,7 @@ impl StreamArgs {
             record: self.record.clone(),
             show_input: self.show_input,
             steamvr: self.steamvr,
+            launch_steamvr: self.launch_steamvr,
         }
     }
 }
