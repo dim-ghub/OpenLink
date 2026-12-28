@@ -104,13 +104,15 @@ public:
     }
     // The server's field of view (g_fov): the headset places each picture by it, so the two must
     // match. It includes some overscan, so the headset has picture to reproject into when the head
-    // moves between render and display. OpenVR's top is negative (up).
+    // moves between render and display. OpenVR's vertical pair is the other way round from the
+    // headset's: the scene's upper edge is at `bottom` (with the picture sent bottom-up, as Disco
+    // wants it). With top = -up the picture showed up and down exchanged (one Quest 3).
     static void projection(vr::EVREye eye, float* l, float* r, float* t, float* b) {
         const bool left = eye == vr::Eye_Left;
         *l = -(left ? g_fov[2] : g_fov[3]);
         *r = left ? g_fov[3] : g_fov[2];
-        *t = -g_fov[0];
-        *b = g_fov[1];
+        *t = -g_fov[1];
+        *b = g_fov[0];
     }
     void GetProjectionRaw(vr::EVREye eye, float* l, float* r, float* t, float* b) override {
         projection(eye, l, r, t, b);
