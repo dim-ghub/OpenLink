@@ -19,7 +19,7 @@ it, so the older Air Link session was removed.
 | Hand tracking | The hands and skeleton channels sent nothing in the one recorded session |
 | Pairing code on the PC | The headset shows a code the PC cannot compute yet (`08-disco.md`, step 4); pairing is confirmed on the headset only |
 | Multi-GPU systems | The driver uses the first GPU, not necessarily the compositor's |
-| Packaging | No distribution packages yet |
+| Packaging | An Arch PKGBUILD (`packaging/arch`), built and tested offline; the package has not been installed and run |
 | NVIDIA | Not supported: needs an NVENC path, since NVIDIA's VA-API driver cannot encode |
 | USB (Link cable) | Not planned; Air Link is the target |
 

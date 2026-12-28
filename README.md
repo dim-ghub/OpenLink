@@ -72,7 +72,10 @@ Windows and NVIDIA GPUs are not supported at the moment. NVIDIA's VA-API driver 
 
 ## Install
 
-There are no packages yet, so build from source.
+On Arch Linux, [`packaging/arch/PKGBUILD`](packaging/arch/PKGBUILD) builds a package from the main
+branch (`makepkg -si` in that folder). It installs `openlink` and puts the SteamVR driver in
+`/opt/openlink/driver/openlink`. Register that folder with step 3's `vrpathreg.sh` command, since
+SteamVR's container sees `/opt` but not `/usr`. Otherwise build from source:
 
 1. **Install the build tools.** You need Rust (1.85 or newer), CMake, a C++17 compiler, pkg-config, and the Vulkan
    and libva headers. On Arch:

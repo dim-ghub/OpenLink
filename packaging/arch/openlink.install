@@ -1,0 +1,18 @@
+post_install() {
+  cat <<'MSG'
+==> Register the SteamVR driver once per user (with SteamVR closed):
+    ~/.local/share/Steam/steamapps/common/SteamVR/bin/vrpathreg.sh adddriver /opt/openlink/driver/openlink
+==> Then pair: run `openlink pair` and pick OpenLink in the headset's Air Link menu.
+MSG
+}
+
+post_upgrade() {
+  echo '==> Restart SteamVR and any running `openlink service` to use the new version.'
+}
+
+pre_remove() {
+  cat <<'MSG'
+==> If you registered the SteamVR driver, unregister it (with SteamVR closed):
+    ~/.local/share/Steam/steamapps/common/SteamVR/bin/vrpathreg.sh removedriver /opt/openlink/driver/openlink
+MSG
+}

@@ -1,0 +1,56 @@
+# Builds OpenLink (server and SteamVR driver) from the main branch of the public repository.
+pkgname=openlink-git
+pkgver=r0
+pkgrel=1
+pkgdesc='Wireless PC VR for Meta Quest on Linux: an open-source Air Link server and SteamVR driver'
+arch=('x86_64')
+url='https://github.com/dim-ghub/OpenLink'
+license=('MIT')
+depends=('gcc-libs' 'glibc' 'libva' 'vulkan-icd-loader')
+makedepends=('cargo' 'cmake' 'git' 'pkgconf' 'vulkan-headers')
+optdepends=(
+  'gnome-keyring: Secret Service store for the pairing identity (or any other provider)'
+  'steam: SteamVR, for games'
+)
+provides=('openlink')
+conflicts=('openlink')
+install=openlink.install
+source=('openlink::git+https://github.com/dim-ghub/OpenLink.git')
+sha256sums=('SKIP')
+
+pkgver() {
+  cd openlink
+  printf 'r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+prepare() {
+  cd openlink
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd openlink
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release -p openlink-server
+  cmake -S driver -B build/driver -DCMAKE_BUILD_TYPE=Release
+  cmake --build build/driver
+}
+
+check() {
+  cd openlink
+  export RUSTUP_TOOLCHAIN=stable
+  cargo test --frozen --release --workspace
+  ctest --test-dir build/driver --output-on-failure
+}
+
+package() {
+  cd openlink
+  install -Dm755 target/release/openlink "$pkgdir/usr/bin/openlink"
+  # SteamVR runs its server in the Steam runtime's container, where /usr is the runtime's own
+  # but /opt is the host's, so the driver goes under /opt.
+  cmake --install build/driver --prefix "$pkgdir/opt/openlink/driver"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+}
