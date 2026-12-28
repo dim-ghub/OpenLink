@@ -5,10 +5,17 @@ headset's wire format. The Rust codec is `openlink-proto::driver_link`, the serv
 `driver_link_io.rs`, and the C++ side is `driver/src/link/`. Both codecs are tested against the
 golden vectors below, and the C++ client is tested against the Rust listener.
 
-**Status:** the server does not connect this link to a headset yet. The feed that did (for the
-older Air Link session) was removed with that protocol; the server-side behaviour described below
-(tracking snapshots, `Bye` handling, latency summaries, the stream settings in the link file) is
-what a Disco feed has to provide again.
+**Status:** `openlink pair|run|service --steamvr` connects this link to a Disco headset
+(`driver_feed.rs`): driver pictures go to the headset as they arrive, with the head pose each was
+rendered for; head and controller tracking (at most every 4 ms) and controller input go to the
+driver, and so does the connection state. Tested with a fake driver and the C++ client on loopback
+only; not yet with SteamVR and a headset. Not provided again yet on Disco: latency summaries,
+`RateScale`, haptics to the headset (the driver's requests are read and dropped) and `Floor`.
+
+For Disco the link file also carries `bottom_up=1` (the driver flips pictures vertically) and the
+field of view to render, `fov_up`, `fov_down`, `fov_out` and `fov_in` (thousandths of the tangent,
+left eye; the right eye is its mirror image). The server names the same field of view to the
+headset with every picture. It is the Quest 3 lenses' field of view with 15% overscan.
 
 ## Division of work
 

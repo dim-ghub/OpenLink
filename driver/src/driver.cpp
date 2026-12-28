@@ -68,6 +68,11 @@ float display_to_bias(float x, float strength) {
 }
 uint32_t g_eye_w = 960;
 uint32_t g_eye_h = 1088;
+// Left eye's field of view as tangents: up, down, outward (left), inward (right). The right eye is
+// its mirror image. Set from the server's link file (fov_up, fov_down, fov_out, fov_in, in
+// thousandths), which names the same field of view to the headset with every picture.
+// The default is about 110 by 96 degrees with a little overscan.
+float g_fov[4] = {1.277f, 1.277f, 1.642f, 1.642f};
 
 // Approximate geometry: not calibrated for any headset.
 class Display final : public vr::IVRDisplayComponent {
@@ -97,18 +102,19 @@ public:
         *w = g_eye_w;
         *h = g_eye_h;
     }
-    static void projection(float* l, float* r, float* t, float* b) {
-        // Quest 3 is about 110 by 96 degrees per eye (tangents 1.428 and 1.111). SteamVR renders a
-        // little more than that (kOverscan) so the headset has picture to reproject into when the
-        // head moves between render and display; otherwise the edges show. The server names the
-        // same field of view to the headset (FrameInfo::STEAMVR_FOV): keep them equal.
-        constexpr float kOverscan = 1.15f;
-        *l = -1.428148f * kOverscan;
-        *r = 1.428148f * kOverscan;
-        *t = -1.110613f * kOverscan;
-        *b = 1.110613f * kOverscan;
+    // The server's field of view (g_fov): the headset places each picture by it, so the two must
+    // match. It includes some overscan, so the headset has picture to reproject into when the head
+    // moves between render and display. OpenVR's top is negative (up).
+    static void projection(vr::EVREye eye, float* l, float* r, float* t, float* b) {
+        const bool left = eye == vr::Eye_Left;
+        *l = -(left ? g_fov[2] : g_fov[3]);
+        *r = left ? g_fov[3] : g_fov[2];
+        *t = -g_fov[0];
+        *b = g_fov[1];
     }
-    void GetProjectionRaw(vr::EVREye, float* l, float* r, float* t, float* b) override { projection(l, r, t, b); }
+    void GetProjectionRaw(vr::EVREye eye, float* l, float* r, float* t, float* b) override {
+        projection(eye, l, r, t, b);
+    }
     // `u`, `v` is a point of the picture the headset gets; the result is where in the eye's
     // rendered image it comes from. Flat projection: the same point. With a sharper centre the
     // picture's centre covers less of the render (media::centre_bias_to_display).
@@ -375,6 +381,18 @@ public:
             g_eye_w = uint32_t(ew + 8) / 16 * 16;
             g_eye_h = uint32_t(eh + 8) / 16 * 16;
         }
+        {
+            const char* keys[4] = {"fov_up", "fov_down", "fov_out", "fov_in"};
+            int milli[4];
+            bool all = true;
+            for (int i = 0; i < 4; ++i) {
+                milli[i] = openlink::link::server_hint(keys[i]);
+                all = all && milli[i] >= 100 && milli[i] <= 10000;
+            }
+            if (all) {
+                for (int i = 0; i < 4; ++i) g_fov[i] = float(milli[i]) / 1000.f;
+            }
+        }
         // Negative means automatic: the app renders for about one frame after it asks for its pose,
         // and the compositor takes a few milliseconds more before Present.
         {
@@ -411,7 +429,8 @@ public:
             const int intra = vr::VRSettings()->GetInt32("driver_openlink", "intra_only", &err);
             int qp = vr::VRSettings()->GetInt32("driver_openlink", "min_qp");
             if (qp < 0 || qp > 51) qp = 36;
-            display_->set_encoder_options(err != vr::VRSettingsError_None || intra != 0, uint32_t(qp));
+            display_->set_encoder_options(err != vr::VRSettingsError_None || intra != 0, uint32_t(qp),
+                                          openlink::link::server_hint("bottom_up") == 1);
         }
         if (!display_->Prepare()) {
             log("OpenLink display preparation failed.");

@@ -10,6 +10,7 @@ pub mod console;
 pub mod disco_encoder;
 pub mod disco_server;
 pub mod discovery;
+pub mod driver_feed;
 pub mod driver_link_io;
 pub mod identity;
 pub mod keystore;

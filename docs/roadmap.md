@@ -11,9 +11,8 @@ it, so the older Air Link session was removed.
 
 | Area | State |
 | --- | --- |
-| SteamVR driver on Disco | The driver and its local link exist, but the server does not feed driver pictures to a Disco headset yet, nor send it tracking |
-| Controller poses | Not decoded from the Disco tracking channel yet (the head pose is) |
-| Controller input to SteamVR | Buttons, touches, triggers, grips and sticks decode (`disco_input`); not passed on yet |
+| SteamVR driver on Disco | Connected (`--steamvr`, `driver_feed.rs`): pictures, tracking, input and state; tested on loopback only. To check with a headset: which tracking entry is which hand (taken as left first), the vertical flip, and the rendered field of view (Quest 3 lenses plus 15%) |
+| Controller poses | Decoded from the tracking channel with velocities (`reflect::parse_tracking`); entry 0 and 1 are taken as left and right, entry 2 is always empty |
 | Audio | Not built for Disco |
 | Haptics | Not built for Disco |
 | Hand tracking | The hands and skeleton channels sent nothing in the one recorded session |

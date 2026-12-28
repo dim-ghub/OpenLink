@@ -349,11 +349,12 @@ bool VaapiEncoder::encode(const EyeSource& left, const EyeSource& right, bool fo
         wait_for_writers(eye.image->fd);
         const float w = float(eye.image->width), h = float(eye.image->height);
         float v0 = eye.v0, v1 = eye.v1;
-        uint32_t mirror = VA_MIRROR_NONE;
+        bool flip = m.params.bottom_up;
         if (v1 < v0) {  // SteamVR flips with inverted bounds
             std::swap(v0, v1);
-            mirror = VA_MIRROR_VERTICAL;
+            flip = !flip;
         }
+        const uint32_t mirror = flip ? VA_MIRROR_VERTICAL : VA_MIRROR_NONE;
         src[e].x = int16_t(std::lround(std::min(eye.u0, eye.u1) * w));
         src[e].y = int16_t(std::lround(v0 * h));
         src[e].width = uint16_t(std::lround(std::fabs(eye.u1 - eye.u0) * w));

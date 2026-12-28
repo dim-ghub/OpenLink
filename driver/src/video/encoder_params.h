@@ -15,6 +15,8 @@ struct EncoderParams {
     // Every picture a keyframe. The metadata flags for predicted pictures are not known, and with
     // intra-only pictures a lost picture cannot corrupt the next one.
     bool intra_only = true;
+    // Flip the picture vertically (Disco headsets take pictures bottom-up).
+    bool bottom_up = false;
     // Rate-control (VBV) buffer in bytes; 0 picks one from the bit rate and frame rate.
     uint32_t buffer_bytes = 0;
     // 0 (fastest) to 100 (best compression); negative leaves the encoder's own default.
