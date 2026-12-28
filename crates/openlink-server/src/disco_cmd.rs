@@ -173,6 +173,30 @@ impl Source {
     }
 }
 
+/// Asks for BBR congestion control on the headset connection. Wi-Fi loses a little traffic
+/// (about 1% measured on one link), and the default CUBIC then keeps its window so small that
+/// pictures leave at about 20 Mb/s; BBR does not treat such losses as congestion. Linux lets an
+/// unprivileged program select BBR only once `tcp_bbr` is loaded and listed in
+/// `net.ipv4.tcp_allowed_congestion_control`; otherwise the default stays and a hint is logged.
+fn use_bbr(s: TcpStream) -> TcpStream {
+    #[cfg(target_os = "linux")]
+    {
+        let sock = socket2::Socket::from(s);
+        match sock.set_tcp_congestion(b"bbr") {
+            Ok(()) => tracing::info!("TCP congestion control: bbr"),
+            Err(e) => tracing::warn!(
+                error = %e,
+                "BBR congestion control is not available, so the picture rate may be limited on Wi-Fi; \
+                 to allow it: sudo modprobe tcp_bbr && sudo sysctl \
+                 net.ipv4.tcp_allowed_congestion_control=\"reno cubic bbr\""
+            ),
+        }
+        sock.into()
+    }
+    #[cfg(not(target_os = "linux"))]
+    s
+}
+
 /// The certificate issue time for `now`: the start of the current step.
 pub fn issue_time(now_unix: i64) -> i64 {
     now_unix - now_unix.rem_euclid(ISSUE_STEP_S)
@@ -372,7 +396,7 @@ fn run(args: &DiscoArgs, source: &mut Source, out: &mut impl Write) -> Result<()
 
 #[allow(clippy::too_many_arguments)]
 pub fn serve_connection(
-    mut s: TcpStream,
+    s: TcpStream,
     identity: openlink_tls::ServerIdentity,
     randomness: Randomness,
     cfg: Config,
@@ -387,6 +411,7 @@ pub fn serve_connection(
     let io = |e: std::io::Error| e.to_string();
     s.set_nonblocking(false).map_err(io)?;
     s.set_nodelay(true).map_err(io)?;
+    let mut s = use_bbr(s);
     s.set_read_timeout(Some(Duration::from_secs(30)))
         .map_err(io)?;
     let mut hs = ServerHandshake::new(identity, randomness);
