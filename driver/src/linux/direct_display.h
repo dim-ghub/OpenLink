@@ -46,9 +46,10 @@ public:
     // component; false (with a log line) when the GPU cannot export DMA-BUFs.
     bool Prepare();
     // Call before Prepare().
-    void set_encoder_options(bool intra_only, uint32_t min_qp) {
+    void set_encoder_options(bool intra_only, uint32_t min_qp, bool bottom_up) {
         intra_only_ = intra_only;
         min_qp_ = min_qp;
+        bottom_up_ = bottom_up;
     }
 
     void CreateSwapTextureSet(uint32_t pid, const SwapTextureSetDesc_t* desc, SwapTextureSet_t* out) override;
@@ -105,6 +106,7 @@ private:
     uint32_t width_, height_, fps_, bitrate_kbps_;
     LogFn log_;
     bool intra_only_ = true;
+    bool bottom_up_ = false;
     uint32_t min_qp_ = 36;
 
     IPCResourceManager* ipc_ = nullptr;

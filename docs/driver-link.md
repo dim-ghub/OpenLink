@@ -1,10 +1,21 @@
 # Driver link: the local interface between the server and the SteamVR driver
 
 A private loopback protocol between the `openlink` server and the SteamVR driver, unrelated to the
-headset's wire format. The Rust codec is `openlink-proto::driver_link`, the server side is
-`driver_link_io.rs` and `driver_feed.rs` (enabled with `openlink pair|run --driver-link`), and the
-C++ side is `driver/src/link/`. Both codecs are tested against the golden vectors below, and the
-C++ client is tested against the Rust listener.
+headset's wire format. The Rust codec is `openlink-proto::driver_link`, the server's listener is
+`driver_link_io.rs`, and the C++ side is `driver/src/link/`. Both codecs are tested against the
+golden vectors below, and the C++ client is tested against the Rust listener.
+
+**Status:** `openlink pair|run|service --steamvr` connects this link to a Disco headset
+(`driver_feed.rs`): driver pictures go to the headset as they arrive, with the head pose each was
+rendered for; head and controller tracking (at most every 4 ms) and controller input go to the
+driver, and so does the connection state. Tested with a fake driver and the C++ client on loopback
+only; not yet with SteamVR and a headset. Not provided again yet on Disco: latency summaries,
+`RateScale`, haptics to the headset (the driver's requests are read and dropped) and `Floor`.
+
+For Disco the link file also carries `bottom_up=1` (the driver flips pictures vertically) and the
+field of view to render, `fov_up`, `fov_down`, `fov_out` and `fov_in` (thousandths of the tangent,
+left eye; the right eye is its mirror image). The server names the same field of view to the
+headset with every picture. It is the Quest 3 lenses' field of view with 15% overscan.
 
 ## Division of work
 
@@ -104,10 +115,10 @@ headset's raw bits; the driver maps the known ones to OpenVR components and igno
 |---|---|---|
 | left | `0x100` / `0x200` / `0x400` | X / Y / stick click |
 | right | `0x1` / `0x2` / `0x4` | A / B / stick click |
-| left | `0x0010_0000` | menu: a candidate, not established |
+| left | `0x4000_0000` | menu (games' menu button) |
+| right | `0x0100_0000` | Meta: system button, opens the SteamVR dashboard |
 
-The Meta (system) button is not mapped and is deliberately not exposed to SteamVR; it stays
-available as a raw bit for a future debug menu.
+The Meta bit was seen on one Quest 3 while the button was pressed; the headset passes it on.
 
 `Tracking` may end with a 56-byte tail: for each hand (left, right) a flags u32 (bit 0 = present) and
 six f32, the velocity the headset reports for that controller (angular x y z in rad/s, then linear
@@ -119,10 +130,8 @@ sends `Status` on every change. `KeyframeRequest` asks the driver to emit a keyf
 ## Ending a session
 
 - **SteamVR exits** (for example Exit VR in the dashboard's power menu): the driver sends `Bye`
-  before it closes the connection. The server then ends the headset session with the headset
-  protocol's own `Bye` (`docs/protocol/04-control-messages.md` §5.6) on the launch connection, so
-  the headset leaves the stream instead of waiting for pictures, and waits for the headset to
-  connect again. A connection that drops without `Bye` (a crashed driver) does not end the session.
+  before it closes the connection. The server then ends the headset session, so the headset
+  leaves the stream instead of waiting for pictures, and waits for the headset to connect again. A connection that drops without `Bye` (a crashed driver) does not end the session.
 - **The headset ends the session** (its own Disconnect button, or it closes the connection): the
   server sends `Status` 4 (ended). A timeout or network error is `Status` 3 (disconnected)
   instead. On `Status` 4, after a session it saw start, the driver asks SteamVR to quit
@@ -174,4 +183,4 @@ The head pose echoed with a picture is the one SteamVR rendered it with, as pass
 submitted layer. The driver matches it to the headset tracking sample it came from (`RenderMatch`
 in `driver/src/device/pose_math.h`), so the headset reprojects with a pose in its own clock.
 
-Stream settings ride in the link file: `openlink pair|run --driver-link` writes `fps=` (from `--refresh-hz`) and, when given, `bitrate_mbps=` (`--video-mbps`), `eye_width=` and `eye_height=` (`--eye-size WxH`); the driver reads them when SteamVR starts and they win over its SteamVR settings.
+Stream settings ride in the link file: the server writes `fps=` and, when set, `bitrate_mbps=`, `eye_width=` and `eye_height=`; the driver reads them when SteamVR starts and they win over its SteamVR settings.

@@ -1,11 +1,12 @@
-//! Air Link service advertisement (`docs/protocol/01-discovery.md`): the *PC* advertises
-//! `_oculusal_sp_v2._tcp.local` and `_oculusal_sp._tcp.local`; the headset
-//! queries and then connects to the advertised port. Headsets do not advertise
-//! themselves, so there is no headset list to browse.
+//! Service advertisement (`docs/protocol/08-disco.md`, Discovery): the *PC* advertises
+//! `_metaal_sp_v1._tcp.local` with its endpoint details in TXT; the headset queries and then
+//! connects to the advertised port. Headsets do not advertise themselves, so there is no headset
+//! list to browse.
 //!
 //! [`Responder`] is pure: bytes in, bytes out, no sockets or clocks. Response
 //! shape (question echo, PTR answer, SRV/TXT/A/NSEC additionals, TTLs, no
-//! cache-flush bit) matches the official PC software. Instance and
+//! cache-flush bit) matches the official PC software's older service, and headsets on December
+//! 2026 firmware accept it for the Disco service. Instance and
 //! host names are fixed to `OpenLink`/`openlink.local`, never the machine's name.
 
 use std::net::Ipv4Addr;
@@ -16,19 +17,59 @@ use openlink_proto::mdns::{
 
 pub const INSTANCE: &str = "OpenLink";
 pub const HOST: &str = "openlink.local";
-pub const SERVICE_V2: &str = "_oculusal_sp_v2._tcp.local";
-pub const SERVICE_V1: &str = "_oculusal_sp._tcp.local";
+/// The service headsets on December 2026 firmware browse (`docs/protocol/08-disco.md`).
+pub const SERVICE_DISCO: &str = "_metaal_sp_v1._tcp.local";
+/// The endpoint type a Disco headset accepts; any other value makes it report the PC as
+/// incompatible.
+pub const DISCO_ENDPOINT_TYPE: &str = "HighwindService";
 
 const TTL_PTR: u32 = 4500;
 const TTL_SRV: u32 = 120;
 const TTL_TXT: u32 = 4500;
 const TTL_HOST: u32 = 60;
 
-/// One advertised service and the port the headset should connect to.
+/// One advertised service, the port the headset should connect to and its TXT record data.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Service {
     pub name: &'static str,
     pub port: u16,
+    pub txt: Vec<u8>,
+}
+
+/// TXT record data: each `key=value` as a length-prefixed string. `None` if one is longer
+/// than 255 bytes.
+pub fn txt_data(pairs: &[(&str, &str)]) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    for (k, v) in pairs {
+        let item = format!("{k}={v}");
+        out.push(u8::try_from(item.len()).ok()?);
+        out.extend_from_slice(item.as_bytes());
+    }
+    Some(out)
+}
+
+/// The Disco service on `port`. `uuid` (lower-case hyphenated) must be the one the server
+/// later sends in its `ConnectAck`; `display_name` is shown in the headset's PC list.
+/// Endpoint protocol version advertised in `etv` and `ovrservice_version`. The headset picks its
+/// pairing request from it: with `0.1.0` it sends an older `PairingReq` (version 1, no attempt
+/// id) that the session does not answer; with `1.0.0` it sends version 3, as verified on one
+/// Quest 3 (December 2026 firmware).
+pub const DISCO_PROTOCOL_VERSION: &str = "1.0.0";
+
+pub fn disco_service(port: u16, uuid: &str, display_name: &str, version: &str) -> Option<Service> {
+    Some(Service {
+        name: SERVICE_DISCO,
+        port,
+        txt: txt_data(&[
+            ("tt", "tcp"),
+            ("etn", DISCO_ENDPOINT_TYPE),
+            ("etv", version),
+            ("ein", display_name),
+            ("eiu", uuid),
+            ("ovrservice_version", version),
+            ("vpn_detected", "0"),
+        ])?,
+    })
 }
 
 /// What this server advertises.
@@ -36,21 +77,6 @@ pub struct Service {
 pub struct Advertisement {
     pub address: Ipv4Addr,
     pub services: Vec<Service>,
-}
-
-impl Advertisement {
-    /// The v2 service on `port`, plus the legacy service when `legacy_port` is given.
-    pub fn new(address: Ipv4Addr, port: u16, legacy_port: Option<u16>) -> Self {
-        let mut services = vec![Service {
-            name: SERVICE_V2,
-            port,
-        }];
-        services.extend(legacy_port.map(|port| Service {
-            name: SERVICE_V1,
-            port,
-        }));
-        Self { address, services }
-    }
 }
 
 #[derive(Debug)]
@@ -138,7 +164,7 @@ impl Responder {
                 },
             ));
             m.additionals
-                .push(rec(&full, ttl(TTL_TXT), RData::Txt(vec![])));
+                .push(rec(&full, ttl(TTL_TXT), RData::Txt(s.txt.clone())));
         }
         m.additionals
             .push(rec(HOST, ttl(TTL_HOST), RData::A(self.ad.address)));
@@ -159,12 +185,25 @@ mod tests {
     use super::*;
     use openlink_proto::mdns::Question;
 
+    const OTHER: &str = "_other_sp._tcp.local";
+
     fn responder() -> Responder {
-        Responder::new(Advertisement::new(
-            Ipv4Addr::new(192, 0, 2, 10),
+        let disco = disco_service(
             51359,
-            Some(51360),
-        ))
+            "00000000-0000-4000-8000-000000000001",
+            "OpenLink",
+            "1.0.0",
+        )
+        .unwrap();
+        let other = Service {
+            name: OTHER,
+            port: 51360,
+            txt: Vec::new(),
+        };
+        Responder::new(Advertisement {
+            address: Ipv4Addr::new(192, 0, 2, 10),
+            services: vec![disco, other],
+        })
     }
 
     fn query(names: &[(&str, u16)]) -> Vec<u8> {
@@ -184,9 +223,9 @@ mod tests {
     }
 
     #[test]
-    fn answers_a_v2_query_like_the_official_capture() {
+    fn answers_a_query_with_the_official_shape() {
         let reply = responder()
-            .handle(&query(&[(SERVICE_V2, TYPE_PTR)]))
+            .handle(&query(&[(SERVICE_DISCO, TYPE_PTR)]))
             .expect("reply");
         let m = Message::decode(&reply).unwrap();
         assert_eq!(m.flags, FLAGS_RESPONSE);
@@ -201,7 +240,7 @@ mod tests {
         );
         assert_eq!(
             m.answers[0].data,
-            RData::Ptr("OpenLink._oculusal_sp_v2._tcp.local".into())
+            RData::Ptr("OpenLink._metaal_sp_v1._tcp.local".into())
         );
         assert_eq!(
             m.additionals[0].data,
@@ -212,7 +251,7 @@ mod tests {
                 target: HOST.into()
             }
         );
-        assert_eq!(m.additionals[1].data, RData::Txt(vec![]));
+        assert!(matches!(&m.additionals[1].data, RData::Txt(t) if !t.is_empty()));
         assert_eq!(
             m.additionals[2].data,
             RData::A(Ipv4Addr::new(192, 0, 2, 10))
@@ -232,12 +271,40 @@ mod tests {
     }
 
     #[test]
+    fn disco_service_carries_its_txt() {
+        let svc = disco_service(
+            47002,
+            "00000000-0000-4000-8000-000000000001",
+            "OpenLink",
+            "1.0.0",
+        )
+        .unwrap();
+        let r = Responder::new(Advertisement {
+            address: Ipv4Addr::new(192, 0, 2, 10),
+            services: vec![svc],
+        });
+        let m = Message::decode(&r.handle(&query(&[(SERVICE_DISCO, TYPE_PTR)])).unwrap()).unwrap();
+        assert_eq!(
+            m.answers[0].data,
+            RData::Ptr("OpenLink._metaal_sp_v1._tcp.local".into())
+        );
+        let RData::Txt(t) = &m.additionals[1].data else {
+            panic!("TXT expected")
+        };
+        assert_eq!(&t[..7], b"\x06tt=tcp");
+        let text = String::from_utf8_lossy(t);
+        assert!(text.contains("etn=HighwindService"));
+        assert!(text.contains("eiu=00000000-0000-4000-8000-000000000001"));
+        assert!(txt_data(&[("k", &"x".repeat(300))]).is_none());
+    }
+
+    #[test]
     fn answers_both_services_in_one_reply_and_ignores_case() {
         let m = Message::decode(
             &responder()
                 .handle(&query(&[
-                    ("_OculusAL_sp._tcp.local", TYPE_PTR),
-                    (SERVICE_V2, TYPE_ANY),
+                    ("_Other_SP._tcp.local", TYPE_PTR),
+                    (SERVICE_DISCO, TYPE_ANY),
                 ]))
                 .unwrap(),
         )
@@ -264,7 +331,7 @@ mod tests {
             r.handle(&query(&[("_airplay._tcp.local", TYPE_PTR)]))
                 .is_none()
         );
-        assert!(r.handle(&query(&[(SERVICE_V2, 1)])).is_none()); // A query, not PTR
+        assert!(r.handle(&query(&[(SERVICE_DISCO, 1)])).is_none()); // A query, not PTR
         assert!(r.handle(&r.announce().unwrap()).is_none()); // a response, even our own
         assert!(r.handle(&[1, 2, 3]).is_none());
         assert!(r.handle(&[]).is_none());
@@ -308,29 +375,28 @@ mod tests {
         p
     }
 
-    /// Regression guard: PTR queries for the v2 service are answered whether or not
+    /// Regression guard: PTR queries for the service are answered whether or not
     /// they carry the QU bit, ask alongside another question, include an EDNS OPT
     /// record, or carry known answers with compressed names.
     #[test]
-    fn realistic_v2_query_shapes_are_answered() {
+    fn realistic_query_shapes_are_answered() {
         let r = responder();
-        let v2 = wire_name(SERVICE_V2);
+        let name = wire_name(SERVICE_DISCO);
         let mut cases: Vec<(&str, Vec<u8>)> = vec![];
         // Plain PTR query.
-        let mut plain = v2.clone();
+        let mut plain = name.clone();
         plain.extend_from_slice(&[0, 12, 0, 1]);
         cases.push(("plain", raw_packet(1, 0, 0, &plain)));
         // QU bit (unicast-response requested) in the class.
-        let mut qu = v2.clone();
+        let mut qu = name.clone();
         qu.extend_from_slice(&[0, 12, 0x80, 1]);
         cases.push(("qu", raw_packet(1, 0, 0, &qu)));
-        // Two questions: v2, then the legacy name with its suffix compressed to offset 28.
-        let mut two = v2.clone();
+        // Two questions: the service, then another name with its suffix compressed to offset 26
+        // (`_tcp` in the first name).
+        let mut two = name.clone();
         two.extend_from_slice(&[0, 12, 0, 1]);
-        two.extend_from_slice(&[
-            12, b'_', b'o', b'c', b'u', b'l', b'u', b's', b'a', b'l', b'_', b's', b'p',
-        ]);
-        two.extend_from_slice(&[0xc0, 28, 0, 12, 0, 1]);
+        two.extend_from_slice(&[9, b'_', b'o', b't', b'h', b'e', b'r', b'_', b's', b'p']);
+        two.extend_from_slice(&[0xc0, 26, 0, 12, 0, 1]);
         cases.push(("two-questions", raw_packet(2, 0, 0, &two)));
         // EDNS OPT pseudo-record in the additional section.
         let mut opt = plain.clone();

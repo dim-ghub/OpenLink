@@ -18,6 +18,37 @@ inline vr::HmdQuaternion_t pitch_local(vr::HmdQuaternion_t q, double degrees) {
     return {q.w * c - q.x * s, q.w * s + q.x * c, q.y * c + q.z * s, q.z * c - q.y * s};
 }
 
+inline void rotate(const vr::HmdQuaternion_t& q, const double v[3], double out[3]) {
+    // v + 2w(u x v) + 2u x (u x v), u = (x, y, z)
+    const double u[3] = {q.x, q.y, q.z};
+    const double t[3] = {2 * (u[1] * v[2] - u[2] * v[1]), 2 * (u[2] * v[0] - u[0] * v[2]), 2 * (u[0] * v[1] - u[1] * v[0])};
+    out[0] = v[0] + q.w * t[0] + (u[1] * t[2] - u[2] * t[1]);
+    out[1] = v[1] + q.w * t[1] + (u[2] * t[0] - u[0] * t[2]);
+    out[2] = v[2] + q.w * t[2] + (u[0] * t[1] - u[1] * t[0]);
+}
+
+// Where SteamVR's Quest controller model should sit relative to the pose the headset reports
+// (metres, right hand; X is mirrored for the left): 2.4 cm up and 4.4 cm forward in the
+// controller's frame. Measured on one Quest 3 against Valve's Steam Link, which draws the same
+// model: the point a twisting wrist turns about lay at (0.03, 0.04, 0.095) in the reported frame
+// and at (0.03, 0.016, 0.139) in Steam Link's, both hands alike, and the two controllers pressed
+// together showed the same relative rotation in both (no tilt correction) and agreed with this
+// offset within 1 cm in the one direction that placement measures.
+inline constexpr double kModelOffset[3] = {0.0, 0.024, -0.044};
+
+// Moves a pose by an offset in its own frame (metres; +X right, +Y up, -Z forward), so SteamVR's
+// controller model can be lined up with the hand. A rigid body's angular velocity is the same at
+// every point; the linear velocity gains w x r.
+inline void offset_local(vr::DriverPose_t& pose, const double offset[3]) {
+    double d[3];
+    rotate(pose.qRotation, offset, d);
+    for (int i = 0; i < 3; ++i) pose.vecPosition[i] += d[i];
+    const double* w = pose.vecAngularVelocity;
+    pose.vecVelocity[0] += w[1] * d[2] - w[2] * d[1];
+    pose.vecVelocity[1] += w[2] * d[0] - w[0] * d[2];
+    pose.vecVelocity[2] += w[0] * d[1] - w[1] * d[0];
+}
+
 // `age_ns` is how old the sample was when it reached the driver, `held_ns` how long the driver
 // has held it since. OpenVR wants a non-positive offset in seconds from "now".
 inline double pose_time_offset(int64_t age_ns, int64_t held_ns) {
@@ -46,15 +77,16 @@ inline vr::DriverPose_t invalid_pose() {
     return out;
 }
 
-// Button mapping (docs/driver-link.md). Bits not listed are ignored. The Meta button is
-// recognised but not passed to SteamVR.
+// Button mapping (docs/driver-link.md). Bits not listed are ignored.
 struct HandMask {
-    uint32_t first, second, stick, menu, system, meta;
+    uint32_t first, second, stick, menu, system;
 };
-// Left: X, Y, stick, and the menu button 0x40000000, which is also reported as the system button
-// so SteamVR opens its dashboard. Right: A, B, stick, and the Meta button 0x01000000.
-constexpr HandMask kLeftMask{0x100, 0x200, 0x400, 0x4000'0000, 0x4000'0000, 0};
-constexpr HandMask kRightMask{0x1, 0x2, 0x4, 0, 0, 0x0100'0000};
+// Left: X, Y, stick, and the menu button 0x40000000 as the left system button, which Touch
+// bindings give games as their menu button. Right: A, B, stick, and the Meta button 0x01000000 as
+// the right system button, which opens the SteamVR dashboard (device/input_profile.h), as the Meta
+// button opens the dashboard of Meta's own PC software.
+constexpr HandMask kLeftMask{0x100, 0x200, 0x400, 0, 0x4000'0000};
+constexpr HandMask kRightMask{0x1, 0x2, 0x4, 0, 0x0100'0000};
 
 // Recent head poses with the time the driver received each. SteamVR renders a picture with a pose
 // from before the picture is presented, so the pose echoed to the headset (which reprojects from

@@ -17,28 +17,14 @@ function GetStatus()
 end
 
 ---@ffi
----Pair a new headset (the service keeps serving it afterwards).
+---Let a new headset pair for a few minutes (the code is confirmed on the headset).
 ---@return string
 function Pair()
     return ctl("pair")
 end
 
 ---@ffi
----The codes on the headset and in the panel match.
----@return string
-function Confirm()
-    return ctl("confirm")
-end
-
----@ffi
----The codes do not match.
----@return string
-function Reject()
-    return ctl("reject")
-end
-
----@ffi
----Stop pairing and go back to the paired headset.
+---Stop letting a new headset pair.
 ---@return string
 function CancelPairing()
     return ctl("cancel")
@@ -83,7 +69,6 @@ function GetSettings()
     return json.encode({
         start_with_steam = service.setting("start_with_steam"),
         refresh_hz = service.setting("refresh_hz"),
-        video_mbps = service.setting("video_mbps"),
         binary = service.setting("binary"),
         found = service.binary() or "",
     })

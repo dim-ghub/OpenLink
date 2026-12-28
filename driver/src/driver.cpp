@@ -11,10 +11,13 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <memory>
 #include <mutex>
 #include <thread>
 
+#include "device/chaperone.h"
+#include "device/input_profile.h"
 #include "device/pose_math.h"
 #include "link/exit_watch.h"
 #include "link/link_client.h"
@@ -68,6 +71,65 @@ float display_to_bias(float x, float strength) {
 }
 uint32_t g_eye_w = 960;
 uint32_t g_eye_h = 1088;
+// Left eye's field of view as tangents: up, down, outward (left), inward (right). The right eye is
+// its mirror image. Set from the server's link file (fov_up, fov_down, fov_out, fov_in, in
+// thousandths), which names the same field of view to the headset with every picture.
+// The default is about 110 by 96 degrees with a little overscan.
+float g_fov[4] = {1.277f, 1.277f, 1.642f, 1.642f};
+
+bool read_whole(const std::string& path, std::string& out) {
+    FILE* f = std::fopen(path.c_str(), "rb");
+    if (!f) return false;
+    out.clear();
+    char buf[4096];
+    size_t n;
+    while ((n = std::fread(buf, 1, sizeof(buf), f)) > 0 && out.size() < (1u << 20)) out.append(buf, n);
+    std::fclose(f);
+    return !out.empty();
+}
+bool write_whole(const std::string& path, const std::string& text) {
+    const std::string temp = path + ".new";
+    FILE* f = std::fopen(temp.c_str(), "wb");
+    if (!f) return false;
+    const bool ok = std::fwrite(text.data(), 1, text.size(), f) == text.size();
+    if (std::fclose(f) != 0 || !ok || std::rename(temp.c_str(), path.c_str()) != 0) {
+        std::remove(temp.c_str());
+        return false;
+    }
+    return true;
+}
+std::string resource_path(const char* name) {
+    char buf[1024] = {};
+    const uint32_t n = vr::VRResources()->GetResourceFullPath(name, "", buf, sizeof(buf));
+    return n > 0 && n <= sizeof(buf) ? std::string(buf) : std::string();
+}
+
+// The controllers' input profile (device/input_profile.h): written once per start into the link
+// folder from SteamVR's own Touch files; SteamVR's unchanged profile if that fails.
+const std::string& input_profile() {
+    static const std::string path = [] {
+        const std::string fallback = "{oculus}/input/touch_profile.json";
+        const std::string dir = openlink::link::link_dir();
+        std::string profile, bindings;
+        const std::string from = resource_path("{oculus}/input/touch_profile.json");
+        const size_t slash = from.rfind('/');
+        if (dir.empty() || slash == std::string::npos || !read_whole(from, profile) ||
+            !read_whole(from.substr(0, slash + 1) + "vrcompositor_bindings_touch.json", bindings)) {
+            log("OpenLink: SteamVR's Touch profile was not found; the Meta button stays unmapped.");
+            return fallback;
+        }
+        const std::string bindings_path = dir + "/" + dev::kCompositorBindings;
+        const auto p = dev::profile_for_meta(profile, bindings_path);
+        const auto b = dev::compositor_for_meta(bindings);
+        const std::string out = dir + "/openlink_touch_profile.json";
+        if (p.empty() || b.empty() || !write_whole(bindings_path, b) || !write_whole(out, p)) {
+            log("OpenLink: SteamVR's Touch profile has an unexpected form; the Meta button stays unmapped.");
+            return fallback;
+        }
+        return out;
+    }();
+    return path;
+}
 
 // Approximate geometry: not calibrated for any headset.
 class Display final : public vr::IVRDisplayComponent {
@@ -97,18 +159,21 @@ public:
         *w = g_eye_w;
         *h = g_eye_h;
     }
-    static void projection(float* l, float* r, float* t, float* b) {
-        // Quest 3 is about 110 by 96 degrees per eye (tangents 1.428 and 1.111). SteamVR renders a
-        // little more than that (kOverscan) so the headset has picture to reproject into when the
-        // head moves between render and display; otherwise the edges show. The server names the
-        // same field of view to the headset (FrameInfo::STEAMVR_FOV): keep them equal.
-        constexpr float kOverscan = 1.15f;
-        *l = -1.428148f * kOverscan;
-        *r = 1.428148f * kOverscan;
-        *t = -1.110613f * kOverscan;
-        *b = 1.110613f * kOverscan;
+    // The server's field of view (g_fov): the headset places each picture by it, so the two must
+    // match. It includes some overscan, so the headset has picture to reproject into when the head
+    // moves between render and display. OpenVR's vertical pair is the other way round from the
+    // headset's: the scene's upper edge is at `bottom` (with the picture sent bottom-up, as Disco
+    // wants it). With top = -up the picture showed up and down exchanged (one Quest 3).
+    static void projection(vr::EVREye eye, float* l, float* r, float* t, float* b) {
+        const bool left = eye == vr::Eye_Left;
+        *l = -(left ? g_fov[2] : g_fov[3]);
+        *r = left ? g_fov[3] : g_fov[2];
+        *t = -g_fov[1];
+        *b = g_fov[0];
     }
-    void GetProjectionRaw(vr::EVREye, float* l, float* r, float* t, float* b) override { projection(l, r, t, b); }
+    void GetProjectionRaw(vr::EVREye eye, float* l, float* r, float* t, float* b) override {
+        projection(eye, l, r, t, b);
+    }
     // `u`, `v` is a point of the picture the headset gets; the result is where in the eye's
     // rendered image it comes from. Flat projection: the same point. With a sharper centre the
     // picture's centre covers less of the render (media::centre_bias_to_display).
@@ -183,6 +248,23 @@ public:
         p->SetBoolProperty(c, vr::Prop_HasDisplayComponent_Bool, true);
         p->SetBoolProperty(c, vr::Prop_HasDriverDirectModeComponent_Bool, direct_ != nullptr);
         p->SetBoolProperty(c, vr::Prop_HasVirtualDisplayComponent_Bool, false);
+        // SteamVR puts a still headset into standby after a few seconds and then stops rendering;
+        // without a proximity sensor only movement wakes it. The sensor reads "worn" while the
+        // headset is connected (set_worn).
+        p->SetBoolProperty(c, vr::Prop_ContainsProximitySensor_Bool, true);
+        if (vr::VRDriverInput()->CreateBooleanComponent(c, "/proximity", &proximity_) != vr::VRInputError_None)
+            proximity_ = vr::k_ulInvalidInputComponentHandle;
+        worn_ = false;
+        // The play space (device/chaperone.h). SteamVR checks it as soon as the headset is
+        // added and otherwise starts Room Setup, so it is given now with the seated origin at the
+        // expected eye height, and again with the first head pose.
+        p->SetUint64Property(c, vr::Prop_CurrentUniverseId_Uint64, dev::kUniverseId);
+        p->SetBoolProperty(c, vr::Prop_DriverProvidedChaperoneVisibility_Bool, false);
+        {
+            const double eye[3] = {0.0, eye_height_, 0.0}, ahead[4] = {0.0, 0.0, 0.0, 1.0};
+            if (!write_chaperone(dev::origin_at(eye, ahead))) log("OpenLink could not give SteamVR the play space.");
+        }
+        chaperone_ = false;
         log("OpenLink headset activated.");
         return vr::VRInitError_None;
     }
@@ -195,9 +277,42 @@ public:
     }
     // Linux: the direct-mode component; set before the headset is added.
     void set_direct(vr::IVRDriverDirectModeComponent* direct) { direct_ = direct; }
+    // The seated origin's height before the first head pose: the floor offset, as the headset's
+    // origin is at eye level. Set before the headset is added.
+    void set_eye_height(double metres) { eye_height_ = metres; }
+    // Moves the seated origin to the first tracked head pose (floor-level coordinates), once.
+    void publish_chaperone(const vr::DriverPose_t& head) {
+        if (!active() || chaperone_ || !head.poseIsValid) return;
+        const double q[4] = {head.qRotation.x, head.qRotation.y, head.qRotation.z, head.qRotation.w};
+        const bool ok = write_chaperone(dev::origin_at(head.vecPosition, q));
+        log(ok ? "OpenLink seated origin set at the head." : "OpenLink could not give SteamVR the play space.");
+        chaperone_ = true;  // once either way: retrying with every pose would flood the log
+    }
+    // Whether a headset is connected, as the proximity sensor reports it. Sent on change only.
+    void set_worn(bool worn) {
+        if (!active() || proximity_ == vr::k_ulInvalidInputComponentHandle || worn == worn_) return;
+        worn_ = worn;
+        vr::VRDriverInput()->UpdateBooleanComponent(proximity_, worn, 0);
+    }
 
 private:
     Display display_;
+    vr::VRInputComponentHandle_t proximity_ = vr::k_ulInvalidInputComponentHandle;
+    bool worn_ = false;
+    bool chaperone_ = false;
+    double eye_height_ = 1.6;
+
+    bool write_chaperone(const dev::UniverseOrigin& seated) {
+        char time[32];
+        const std::time_t now = std::time(nullptr);
+        std::tm utc{};
+        gmtime_r(&now, &utc);
+        std::strftime(time, sizeof(time), "%Y-%m-%dT%H:%M:%SZ", &utc);
+        const auto json = dev::chaperone_json(seated, time);
+        auto c = vr::VRProperties()->TrackedDeviceToPropertyContainer(index());
+        return vr::VRProperties()->SetStringProperty(c, vr::Prop_DriverProvidedChaperoneJson_String, json.c_str()) ==
+               vr::TrackedProp_Success;
+    }
     vr::IVRDriverDirectModeComponent* direct_ = nullptr;
 };
 
@@ -222,10 +337,12 @@ public:
         p->SetStringProperty(c, vr::Prop_ModelNumber_String,
                              left ? "Oculus Quest2 (Left Controller)" : "Oculus Quest2 (Right Controller)");
         p->SetStringProperty(c, vr::Prop_ManufacturerName_String, "Oculus");
-        p->SetStringProperty(c, vr::Prop_ControllerType_String, "oculus_touch");
+        // Our own type when its profile was written (device/input_profile.h), else Touch.
+        const bool own = input_profile() != "{oculus}/input/touch_profile.json";
+        p->SetStringProperty(c, vr::Prop_ControllerType_String, own ? dev::kControllerType : "oculus_touch");
         p->SetStringProperty(c, vr::Prop_RenderModelName_String,
                              left ? "oculus_quest_plus_controller_left" : "oculus_quest_plus_controller_right");
-        p->SetStringProperty(c, vr::Prop_InputProfilePath_String, "{oculus}/input/touch_profile.json");
+        p->SetStringProperty(c, vr::Prop_InputProfilePath_String, input_profile().c_str());
         p->SetStringProperty(c, vr::Prop_NamedIconPathDeviceReady_String,
                              left ? "{oculus}/icons/rifts_left_controller_ready.png"
                                   : "{oculus}/icons/rifts_right_controller_ready.png");
@@ -244,7 +361,7 @@ public:
         in->CreateBooleanComponent(c, left ? "/input/y/click" : "/input/b/click", &second_);
         in->CreateBooleanComponent(c, "/input/joystick/click", &stick_click_);
         if (left) in->CreateBooleanComponent(c, "/input/application_menu/click", &menu_);
-        // The Meta button (and the left menu button) open the SteamVR dashboard.
+        // The right Meta button opens the SteamVR dashboard (HandMask).
         in->CreateBooleanComponent(c, "/input/system/click", &system_);
         in->CreateBooleanComponent(c, "/input/grip/click", &grip_click_);
         in->CreateScalarComponent(c, "/input/joystick/x", &stick_x_, vr::VRScalarType_Absolute,
@@ -375,6 +492,18 @@ public:
             g_eye_w = uint32_t(ew + 8) / 16 * 16;
             g_eye_h = uint32_t(eh + 8) / 16 * 16;
         }
+        {
+            const char* keys[4] = {"fov_up", "fov_down", "fov_out", "fov_in"};
+            int milli[4];
+            bool all = true;
+            for (int i = 0; i < 4; ++i) {
+                milli[i] = openlink::link::server_hint(keys[i]);
+                all = all && milli[i] >= 100 && milli[i] <= 10000;
+            }
+            if (all) {
+                for (int i = 0; i < 4; ++i) g_fov[i] = float(milli[i]) / 1000.f;
+            }
+        }
         // Negative means automatic: the app renders for about one frame after it asks for its pose,
         // and the compositor takes a few milliseconds more before Present.
         {
@@ -393,6 +522,11 @@ public:
         // Not "head_prediction_gain": stale values of that key may remain in users' settings.
         head_gain_ = setting_float("head_prediction", 0.f, 0.f, 2.f);
         headset_velocity_ = setting_float("controller_velocity", 1.f, 0.f, 1.f) < 0.5f;
+        // Moves the controller model from the reported pose, in the controller's own frame
+        // (metres, right hand; mirrored for the left). The default is dev::kModelOffset.
+        controller_offset_[0] = setting_float("controller_offset_x_m", float(dev::kModelOffset[0]), -0.3f, 0.3f);
+        controller_offset_[1] = setting_float("controller_offset_y_m", float(dev::kModelOffset[1]), -0.3f, 0.3f);
+        controller_offset_[2] = setting_float("controller_offset_z_m", float(dev::kModelOffset[2]), -0.3f, 0.3f);
         age_compensation_ = setting_float("pose_age_compensation", 1.0f, 0.f, 1.f);
         const double alpha = setting_float("velocity_smoothing", 0.4f, 0.05f, 1.f);
         head_motion_.set_alpha(alpha);
@@ -411,7 +545,8 @@ public:
             const int intra = vr::VRSettings()->GetInt32("driver_openlink", "intra_only", &err);
             int qp = vr::VRSettings()->GetInt32("driver_openlink", "min_qp");
             if (qp < 0 || qp > 51) qp = 36;
-            display_->set_encoder_options(err != vr::VRSettingsError_None || intra != 0, uint32_t(qp));
+            display_->set_encoder_options(err != vr::VRSettingsError_None || intra != 0, uint32_t(qp),
+                                          openlink::link::server_hint("bottom_up") == 1);
         }
         if (!display_->Prepare()) {
             log("OpenLink display preparation failed.");
@@ -420,6 +555,7 @@ public:
             return vr::VRInitError_Driver_Failed;
         }
         headset_.set_direct(display_.get());
+        headset_.set_eye_height(floor_offset_);
         if (!vr::VRServerDriverHost()->TrackedDeviceAdded("openlink-hmd", vr::TrackedDeviceClass_HMD, &headset_)) {
             log("OpenLink headset registration failed.");
             return vr::VRInitError_Driver_Failed;
@@ -455,6 +591,11 @@ public:
             else if (right_.matches_haptic(h.componentHandle)) msg.device = 1;
             else continue;
             link_.send_haptic(msg);
+        }
+        {
+            const auto state = link_.state();
+            headset_.set_worn(state == openlink::link::LinkState::Starting ||
+                              state == openlink::link::LinkState::Streaming);
         }
         if (exit_watch_.observe(link_.state(), steady_ns())) {
             log("OpenLink: the headset ended the session; closing SteamVR.");
@@ -501,14 +642,31 @@ private:
     // Raises the tracking origin from eye level to the floor and adds velocities for prediction.
     vr::DriverPose_t shape_controller(const ControllerEntry& c, const openlink::link::TrackingMsg& t, int64_t held,
                                       double pitch, dev::Motion& motion) {
-        auto pose = shape(dev::to_driver_pose(c.pose, c.pose_valid, dev::controller_age_ns(t.age_ns, t.head, c), held, pitch),
-                          motion, c.pose.time_ns, c.pose_valid, controller_gain_);
+        auto raw = dev::to_driver_pose(c.pose, c.pose_valid, dev::controller_age_ns(t.age_ns, t.head, c), held, pitch);
+        const bool left = &motion == &left_motion_;
+        const double offset[3] = {left ? -controller_offset_[0] : controller_offset_[0], controller_offset_[1],
+                                  controller_offset_[2]};
+        const double reported[3] = {raw.vecPosition[0], raw.vecPosition[1], raw.vecPosition[2]};
+        if (c.pose_valid) dev::offset_local(raw, offset);
+        // From the reported point to the model origin, for the velocities below.
+        const double d[3] = {raw.vecPosition[0] - reported[0], raw.vecPosition[1] - reported[1],
+                             raw.vecPosition[2] - reported[2]};
+        auto pose = shape(raw, motion, c.pose.time_ns, c.pose_valid, controller_gain_);
         if (c.pose_valid && c.velocity_valid && headset_velocity_) {
             // The headset's own velocities (setting `controller_velocity` = 0). The default is the
             // fit in Motion: the same estimate for both hands.
             for (int i = 0; i < 3; ++i) {
-                pose.vecVelocity[i] = double(c.linear[i]) * controller_gain_;
-                pose.vecAngularVelocity[i] = double(c.angular[i]) * controller_gain_;
+                pose.vecVelocity[i] = double(c.linear[i]);
+                pose.vecAngularVelocity[i] = double(c.angular[i]);
+            }
+            // They are the reported point's; the model origin's linear velocity differs by w x d.
+            const double* w = pose.vecAngularVelocity;
+            pose.vecVelocity[0] += w[1] * d[2] - w[2] * d[1];
+            pose.vecVelocity[1] += w[2] * d[0] - w[0] * d[2];
+            pose.vecVelocity[2] += w[0] * d[1] - w[1] * d[0];
+            for (int i = 0; i < 3; ++i) {
+                pose.vecVelocity[i] *= controller_gain_;
+                pose.vecAngularVelocity[i] *= controller_gain_;
             }
         }
         return pose;
@@ -537,6 +695,7 @@ private:
 
     bool floor_from_headset_ = true;
     bool headset_velocity_ = false;
+    double controller_offset_[3] = {0, 0, 0};  // right hand's; X is mirrored for the left
     bool exact_pose_ = true;
     dev::RenderMatch match_;  // guarded by head_mutex_
     std::atomic<uint64_t> exact_frames_{0}, close_frames_{0}, estimated_frames_{0};
@@ -581,6 +740,7 @@ private:
                 auto head_pose = shape(dev::to_driver_pose(t.head.pose, t.head.valid, t.age_ns, held, 0.0), head_motion_, t.head.pose.time_ns, t.head.valid, head_gain_);
                 if (head_gain_ == 0.f) head_pose.poseTimeOffset = 0.0;
                 headset_.Publish(head_pose);
+                headset_.publish_chaperone(head_pose);
                 {
                     std::lock_guard<std::mutex> lock(head_mutex_);
                     head_ = t.head;
@@ -618,19 +778,27 @@ private:
         last_report_ = now;
         if (!display_) return;
         const auto s = display_->stats();
-        char line[384];
+        // Average time per picture in the encoder (import, colour conversion, encode) since the
+        // last report, in milliseconds.
+        const uint64_t pictures = s.encoded + s.failed - last_pictures_;
+        const double encode_ms = pictures ? double(s.encode_ns - last_encode_ns_) / double(pictures) / 1e6 : 0.0;
+        last_pictures_ = s.encoded + s.failed;
+        last_encode_ns_ = s.encode_ns;
+        char line[416];
         std::snprintf(line, sizeof(line),
                       "OpenLink link=%s state=%u present=%llu copied=%llu encoded=%llu sent=%llu dropped=%llu "
-                      "failed=%llu bytes=%llu size=%ux%u format=%u pose_exact=%llu pose_close=%llu pose_estimated=%llu",
+                      "failed=%llu bytes=%llu size=%ux%u format=%u pose_exact=%llu pose_close=%llu pose_estimated=%llu "
+                      "encode_ms=%.1f",
                       link_.connected() ? "up" : "down", unsigned(link_.state()),
                       (unsigned long long)s.presents, (unsigned long long)s.copied,
                       (unsigned long long)s.encoded, (unsigned long long)s.sent,
                       (unsigned long long)s.dropped, (unsigned long long)s.failed, (unsigned long long)s.bytes, s.width, s.height, s.format,
                       (unsigned long long)exact_frames_.load(), (unsigned long long)close_frames_.load(),
-                      (unsigned long long)estimated_frames_.load());
+                      (unsigned long long)estimated_frames_.load(), encode_ms);
         log(line);
     }
 
+    uint64_t last_pictures_ = 0, last_encode_ns_ = 0;
     LinkClient link_;
     std::unique_ptr<Sink> display_;
     Headset headset_;

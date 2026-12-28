@@ -8,7 +8,7 @@
 
 use openlink_tls::{IdentityError, ServerIdentity, generate_identity, identity_from_key};
 
-use crate::trust::{RawStore, StoreError};
+use crate::keystore::{RawStore, StoreError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum LoadError {
@@ -42,7 +42,7 @@ pub fn load_or_create(store: &dyn RawStore, now_unix: i64) -> Result<ServerIdent
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::trust::MemoryStore;
+    use crate::keystore::MemoryStore;
 
     #[test]
     fn creates_once_then_reuses_the_same_key() {

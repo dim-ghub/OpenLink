@@ -1,24 +1,16 @@
-//! The driver feed with a fake driver on loopback: frames in become session pictures, session
-//! tracking and state go back out.
+//! The Disco driver feed with a fake driver on loopback: the link file, pictures in, state and
+//! tracking out.
 
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::time::{Duration, Instant};
 
-use openlink_proto::driver_link::{
-    Controller, Decoder, Frame, FrameTiming, LinkState, Message, Pose, StreamConfig, Tracking,
-};
-use openlink_server::control_session::{Notice, Stage};
-use openlink_server::driver_feed::DriverFeed;
+use openlink_proto::driver_link::{Decoder, Frame, LinkState, Message, Pose, StreamConfig};
+use openlink_proto::reflect::{DiscoTracking, RenderPose, RigidBody, TrackingEntry};
+use openlink_server::driver_feed::{DriverFeed, FeedSettings};
 
-fn nal(kind: u8, fill: u8) -> Vec<u8> {
-    let mut v = vec![0, 0, 0, 1, kind << 1, 1];
-    v.extend([fill; 6]);
-    v
-}
-
-fn access_unit() -> Vec<u8> {
-    [nal(32, 2), nal(33, 3), nal(34, 4), nal(19, 9)].concat()
+fn access_unit(last: u8) -> Vec<u8> {
+    vec![0, 0, 0, 1, 0x40, 1, 2, 3, last]
 }
 
 struct Driver {
@@ -57,10 +49,12 @@ impl Driver {
         self.stream.write_all(&m.encode().unwrap()).unwrap();
     }
 
-    fn recv_until(&mut self, want: impl Fn(&Message) -> bool) -> Message {
+    /// Reads until `want` matches, polling the feed meanwhile (it answers on the caller's thread).
+    fn recv_until(&mut self, feed: &mut DriverFeed, want: impl Fn(&Message) -> bool) -> Message {
         let end = Instant::now() + Duration::from_secs(5);
         let mut buf = [0u8; 4096];
         while Instant::now() < end {
+            feed.poll();
             while let Some(m) = self.decoder.next_message().unwrap() {
                 if want(&m) {
                     return m;
@@ -75,23 +69,16 @@ impl Driver {
     }
 }
 
-fn eventually<T>(mut f: impl FnMut() -> Option<T>) -> T {
+fn eventually<T>(feed: &mut DriverFeed, mut f: impl FnMut(&mut DriverFeed) -> Option<T>) -> T {
     let end = Instant::now() + Duration::from_secs(5);
     while Instant::now() < end {
-        if let Some(v) = f() {
+        feed.poll();
+        if let Some(v) = f(feed) {
             return v;
         }
         std::thread::sleep(Duration::from_millis(5));
     }
     panic!("condition not reached");
-}
-
-fn pose(t: i64) -> Pose {
-    Pose {
-        orientation: [0.0, 0.0, 0.0, 1.0],
-        position: [0.5, 1.5, -0.5],
-        time_ns: t,
-    }
 }
 
 fn dir(name: &str) -> std::path::PathBuf {
@@ -100,323 +87,178 @@ fn dir(name: &str) -> std::path::PathBuf {
     d
 }
 
+fn frame(id: u64, keyframe: bool, last: u8) -> Message {
+    Message::Frame(Frame {
+        frame_id: id,
+        keyframe,
+        render_pose: Some(Pose {
+            orientation: [0.0, 0.0, 0.0, 1.0],
+            position: [0.0, 1.6, 0.0],
+            time_ns: 1_500_000_000,
+        }),
+        timing: None,
+        data: access_unit(last),
+    })
+}
+
 #[test]
-fn driver_frames_become_pictures_only_while_the_headset_is_ready() {
+fn link_file_tells_the_driver_what_to_render() {
+    let d = dir("hints");
+    let feed = DriverFeed::start(&d, FeedSettings::new(90, 120, 3840, 1920)).unwrap();
+    let text = std::fs::read_to_string(d.join("driver-link.token")).unwrap();
+    for line in [
+        "fps=90",
+        "bitrate_mbps=120",
+        "eye_width=1920",
+        "eye_height=1920",
+        "bottom_up=1",
+    ] {
+        assert!(text.lines().any(|l| l == line), "{line}");
+    }
+    assert!(text.lines().any(|l| l.starts_with("fov_down=")));
+    drop(feed);
+    assert!(
+        !d.join("driver-link.token").exists(),
+        "removed with the feed"
+    );
+}
+
+#[test]
+fn pictures_flow_only_while_a_headset_is_connected() {
     let d = dir("frames");
-    let feed = DriverFeed::start(&d).unwrap();
+    let mut feed = DriverFeed::start(&d, FeedSettings::new(72, 100, 3840, 1920)).unwrap();
     let mut driver = Driver::connect(&d);
-    driver.recv_until(|m| matches!(m, Message::Welcome { .. }));
-    driver.recv_until(|m| *m == Message::Status(LinkState::Idle));
-    let mut source = feed.source();
+    driver.recv_until(&mut feed, |m| matches!(m, Message::Welcome { .. }));
+    driver.recv_until(&mut feed, |m| *m == Message::Status(LinkState::Idle));
     driver.send(Message::StreamConfig(StreamConfig {
-        width: 3664,
+        width: 3840,
         height: 1920,
-        fps_milli: 90_000,
+        fps_milli: 72_000,
         bitrate_kbps: 100_000,
     }));
-    eventually(|| feed.fps());
-    assert_eq!(feed.fps(), Some(90));
 
-    let frame = |id| Frame {
-        frame_id: id,
-        keyframe: true,
-        render_pose: Some(pose(42)),
-        timing: None,
-        data: access_unit(),
-    };
-    // No headset yet: the frame is dropped, not queued for later.
-    driver.send(Message::Frame(frame(1)));
-    std::thread::sleep(Duration::from_millis(200));
-    assert!(source().is_none());
-
-    feed.on_notice(&Notice::Reached(Stage::Established));
-    driver.recv_until(|m| *m == Message::Status(LinkState::Starting));
-    driver.send(Message::Frame(frame(2)));
-    let pic = eventually(&mut source);
-    assert_eq!(pic.size, Some((3664, 1920)));
-    assert_eq!(pic.pose.unwrap().timestamp_ns, 42);
-    assert!(!pic.image.config.is_empty() && !pic.image.video.is_empty());
-    assert!(source().is_none(), "each frame is delivered once");
-
-    // A newer frame replaces an unread older one.
-    driver.send(Message::Frame(frame(3)));
-    driver.send(Message::Frame(frame(4)));
-    std::thread::sleep(Duration::from_millis(200));
-    assert!(source().is_some());
-    assert!(source().is_none());
-
-    // Predicted pictures follow their keyframe, each once and in order.
-    let delta = |id, byte| Frame {
-        frame_id: id,
-        keyframe: false,
-        render_pose: None,
-        timing: None,
-        data: vec![0, 0, 0, 1, 2, 1, byte],
-    };
-    driver.send(Message::Frame(frame(6)));
-    driver.send(Message::Frame(delta(7, 0xa1)));
-    driver.send(Message::Frame(delta(8, 0xa2)));
-    std::thread::sleep(Duration::from_millis(200));
-    assert!(!source().unwrap().image.config.is_empty());
-    assert_eq!(source().unwrap().image.video.last(), Some(&0xa1));
-    assert_eq!(source().unwrap().image.video.last(), Some(&0xa2));
-    assert!(source().is_none());
-
-    // Garbage that is not an access unit is ignored.
-    driver.send(Message::Frame(Frame {
-        frame_id: 5,
-        keyframe: false,
-        render_pose: None,
-        timing: None,
-        data: vec![1, 2, 3],
-    }));
+    // No headset yet: dropped, not kept for later.
+    driver.send(frame(1, true, 1));
     std::thread::sleep(Duration::from_millis(100));
-    assert!(source().is_none());
-}
+    feed.poll();
+    assert!(feed.take_picture().is_none());
 
-#[test]
-fn tracking_and_state_reach_the_driver_and_haptics_are_counted() {
-    let d = dir("out");
-    let feed = DriverFeed::start(&d).unwrap();
-    let mut driver = Driver::connect(&d);
-    driver.recv_until(|m| matches!(m, Message::Welcome { .. }));
-    let snapshot = Tracking {
-        velocities: [None; 2],
-        sequence: 5,
-        age_ns: 3,
-        head: Some(pose(7)),
-        left: Controller {
-            pose: None,
-            input: None,
-        },
-        right: Controller {
-            pose: None,
-            input: None,
-        },
-    };
-    eventually(|| feed.connected().then_some(()));
-    feed.on_notice(&Notice::Tracking(Box::new(snapshot.clone())));
+    feed.set_state(LinkState::Starting);
+    driver.recv_until(&mut feed, |m| *m == Message::Status(LinkState::Starting));
+    driver.recv_until(&mut feed, |m| *m == Message::KeyframeRequest);
+
+    // A predicted picture before any keyframe is useless.
+    driver.send(frame(2, false, 2));
+    driver.send(frame(3, true, 3));
+    let p = eventually(&mut feed, DriverFeed::take_picture);
+    assert_eq!(p.data.last(), Some(&3));
+    let pose = p.render_pose.unwrap();
+    assert_eq!(pose.translation, [0.0, 1.6, 0.0]);
+    assert_eq!(pose.time_s, 1.5);
+    assert!(feed.take_picture().is_none(), "each picture once");
+
+    // Predicted pictures taken in time follow their keyframe.
+    driver.send(frame(4, false, 4));
     assert_eq!(
-        driver.recv_until(|m| matches!(m, Message::Tracking(_))),
-        Message::Tracking(Tracking {
-            sequence: 0,
-            ..snapshot.clone()
-        })
-    );
-    // A new session counts from zero again; the driver must still see newer numbers.
-    for expected in 1..=2 {
-        feed.on_notice(&Notice::Tracking(Box::new(Tracking {
-            sequence: 0,
-            ..snapshot.clone()
-        })));
-        let got = driver.recv_until(|m| matches!(m, Message::Tracking(_)));
-        assert!(matches!(got, Message::Tracking(t) if t.sequence == expected));
-    }
-    feed.on_notice(&Notice::StillImageSent);
-    driver.recv_until(|m| *m == Message::Status(LinkState::Streaming));
-    driver.send(Message::Haptic(openlink_proto::driver_link::Haptic {
-        device: 0,
-        duration_s: 0.6,
-        frequency_hz: 120.0,
-        amplitude: 0.8,
-    }));
-    eventually(|| (feed.haptic_requests() == 1).then_some(()));
-}
-
-#[test]
-fn a_driver_that_connects_late_is_told_the_current_state() {
-    let d = dir("late");
-    let feed = DriverFeed::start(&d).unwrap();
-    feed.on_notice(&Notice::Reached(Stage::Established));
-    let mut driver = Driver::connect(&d);
-    driver.recv_until(|m| *m == Message::Status(LinkState::Starting));
-    drop(feed);
-    assert!(!d.join("driver-link.token").exists());
-}
-
-#[test]
-fn a_queued_picture_wakes_the_session_loop_and_is_timed_end_to_end() {
-    use openlink_server::listener::NetEvent;
-    use std::sync::mpsc;
-
-    let d = dir("wake");
-    let feed = DriverFeed::start(&d).unwrap();
-    let (tx, rx) = mpsc::channel();
-    feed.set_waker(tx);
-    let mut driver = Driver::connect(&d);
-    driver.recv_until(|m| matches!(m, Message::Welcome { .. }));
-    driver.recv_until(|m| *m == Message::Status(LinkState::Idle));
-    feed.on_notice(&Notice::Reached(Stage::Established));
-    driver.recv_until(|m| *m == Message::Status(LinkState::Starting));
-
-    let timing = FrameTiming {
-        copy_us: 100,
-        wait_us: 200,
-        encode_us: 3_000,
-        age_us: 5_000,
-    };
-    driver.send(Message::Frame(Frame {
-        frame_id: 1,
-        keyframe: true,
-        render_pose: Some(pose(7)),
-        timing: Some(timing),
-        data: access_unit(),
-    }));
-    // The wake arrives by itself: nothing polls.
-    let woke = rx.recv_timeout(Duration::from_secs(5)).unwrap();
-    assert!(matches!(woke, NetEvent::Wake));
-
-    let mut source = feed.source();
-    let pic = source().expect("the woken session finds the picture");
-    let t = pic.timing.expect("every driver picture is timed");
-    assert_eq!(t.driver, Some(timing));
-    assert!(t.popped_at.unwrap() >= t.received_at);
-    // The picture's own pose is kept, not replaced by a newer one.
-    assert_eq!(pic.pose.unwrap().timestamp_ns, 7);
-
-    assert!(feed.latency_summary().is_none());
-    feed.on_notice(&Notice::PictureSent(t));
-    let s = feed.latency_summary().unwrap();
-    assert_eq!(s.samples, 1);
-    assert_eq!(s.encode, (3_000, 3_000));
-    assert!(
-        s.total.0 >= 5_000,
-        "the driver's 5 ms are part of the total"
+        eventually(&mut feed, DriverFeed::take_picture).data.last(),
+        Some(&4)
     );
 
-    // The driver gets a latency summary within about a second of timed pictures.
-    std::thread::sleep(Duration::from_millis(1_050));
-    feed.on_notice(&Notice::PictureSent(t));
-    driver.recv_until(|m| matches!(m, Message::Latency(l) if l.encode_p50_us == 3_000));
+    // The headset leaves: pictures stop again.
+    feed.set_state(LinkState::Ended);
+    driver.recv_until(&mut feed, |m| *m == Message::Status(LinkState::Ended));
+    driver.send(frame(5, true, 5));
+    std::thread::sleep(Duration::from_millis(100));
+    feed.poll();
+    assert!(feed.take_picture().is_none());
 }
 
 #[test]
-fn pictures_nobody_takes_are_dropped_and_a_fresh_keyframe_is_requested() {
-    let d = dir("stall");
-    let feed = DriverFeed::start(&d).unwrap();
+fn a_picture_of_another_size_is_not_sent() {
+    let d = dir("size");
+    let mut feed = DriverFeed::start(&d, FeedSettings::new(72, 100, 3840, 1920)).unwrap();
     let mut driver = Driver::connect(&d);
-    driver.recv_until(|m| matches!(m, Message::Welcome { .. }));
-    driver.recv_until(|m| *m == Message::Status(LinkState::Idle));
-    // Connecting asks for one keyframe by itself.
-    driver.recv_until(|m| *m == Message::KeyframeRequest);
-    feed.on_notice(&Notice::Reached(Stage::Established));
-    driver.recv_until(|m| *m == Message::Status(LinkState::Starting));
-    driver.recv_until(|m| *m == Message::KeyframeRequest);
-    let mut source = feed.source();
-    driver.send(Message::Frame(Frame {
-        frame_id: 1,
-        keyframe: true,
-        render_pose: None,
-        timing: None,
-        data: access_unit(),
+    driver.recv_until(&mut feed, |m| matches!(m, Message::Welcome { .. }));
+    feed.set_state(LinkState::Starting);
+    driver.send(Message::StreamConfig(StreamConfig {
+        width: 1920,
+        height: 1088,
+        fps_milli: 72_000,
+        bitrate_kbps: 100_000,
     }));
-    // The session takes nothing (its socket is behind) while the driver keeps encoding.
-    for id in 2..=7 {
-        driver.send(Message::Frame(Frame {
-            frame_id: id,
-            keyframe: false,
-            render_pose: None,
-            timing: None,
-            data: vec![0, 0, 0, 1, 2, 1, id as u8],
-        }));
-    }
-    driver.recv_until(|m| *m == Message::KeyframeRequest);
-    assert!(source().is_none(), "nothing stale is left to send");
-}
-
-#[test]
-fn a_keyframe_that_never_comes_is_asked_for_again() {
-    let d = dir("again");
-    let feed = DriverFeed::start(&d).unwrap();
-    feed.on_notice(&Notice::Reached(Stage::Established));
-    // The request made at `Established` was lost: the driver was not connected yet.
-    let mut driver = Driver::connect(&d);
-    driver.recv_until(|m| matches!(m, Message::Welcome { .. }));
-    for _ in 0..3 {
-        driver.recv_until(|m| *m == Message::KeyframeRequest);
-    }
-}
-
-#[test]
-fn a_slow_write_alone_does_not_throw_away_a_waiting_keyframe() {
-    let d = dir("slowwrite");
-    let feed = DriverFeed::start(&d).unwrap();
-    let (tx, rx) = std::sync::mpsc::channel();
-    feed.set_waker(tx);
-    let mut driver = Driver::connect(&d);
-    driver.recv_until(|m| matches!(m, Message::Welcome { .. }));
-    driver.recv_until(|m| *m == Message::Status(LinkState::Idle));
-    feed.on_notice(&Notice::Reached(Stage::Established));
-    driver.recv_until(|m| *m == Message::Status(LinkState::Starting));
-    driver.send(Message::Frame(Frame {
-        frame_id: 1,
-        keyframe: true,
-        render_pose: None,
-        timing: None,
-        data: access_unit(),
-    }));
-    rx.recv_timeout(Duration::from_secs(5)).unwrap();
-    feed.on_notice(&Notice::WriteStalled { ms: 80 });
-    assert!(feed.source()().is_some());
-}
-
-#[test]
-fn a_driver_goodbye_asks_the_session_loop_to_end_the_session() {
-    use openlink_server::listener::NetEvent;
-    use std::sync::mpsc;
-
-    let d = dir("bye");
-    let feed = DriverFeed::start(&d).unwrap();
-    let (tx, rx) = mpsc::channel();
-    feed.set_waker(tx);
-    let mut driver = Driver::connect(&d);
-    driver.recv_until(|m| matches!(m, Message::Welcome { .. }));
-    driver.send(Message::Bye);
+    driver.send(frame(1, true, 1));
     let end = Instant::now() + Duration::from_secs(5);
-    loop {
-        let left = end.saturating_duration_since(Instant::now());
-        match rx.recv_timeout(left).expect("EndSession expected") {
-            NetEvent::EndSession => break,
-            _ => continue,
-        }
+    let mut lines = Vec::new();
+    while Instant::now() < end && !lines.iter().any(|l: &String| l.contains("restart SteamVR")) {
+        lines.extend(feed.poll());
+        std::thread::sleep(Duration::from_millis(5));
     }
-    eventually(|| (!feed.connected()).then_some(()));
+    assert!(
+        lines.iter().any(|l| l.contains("restart SteamVR")),
+        "{lines:?}"
+    );
+    std::thread::sleep(Duration::from_millis(100));
+    feed.poll();
+    assert!(feed.take_picture().is_none());
 }
 
 #[test]
-fn the_driver_hears_how_the_headset_session_ended() {
-    use openlink_server::control_session::Failure;
-
-    let d = dir("ended");
-    let feed = DriverFeed::start(&d).unwrap();
+fn tracking_reaches_the_driver_once_per_message() {
+    let d = dir("tracking");
+    let mut feed = DriverFeed::start(&d, FeedSettings::new(72, 100, 3840, 1920)).unwrap();
     let mut driver = Driver::connect(&d);
-    driver.recv_until(|m| *m == Message::Status(LinkState::Idle));
-
-    feed.on_notice(&Notice::Reached(Stage::Established));
-    driver.recv_until(|m| *m == Message::Status(LinkState::Starting));
-    feed.on_notice(&Notice::Failed(Failure::HeadsetClosed(Stage::Established)));
-    driver.recv_until(|m| *m == Message::Status(LinkState::Ended));
-
-    feed.on_notice(&Notice::Reached(Stage::Established));
-    driver.recv_until(|m| *m == Message::Status(LinkState::Starting));
-    feed.on_notice(&Notice::Failed(Failure::Timeout(Stage::Established)));
-    driver.recv_until(|m| *m == Message::Status(LinkState::Disconnected));
-
-    feed.on_notice(&Notice::Reached(Stage::Established));
-    driver.recv_until(|m| *m == Message::Status(LinkState::Starting));
-    feed.on_notice(&Notice::Failed(Failure::EndedHere));
-    driver.recv_until(|m| *m == Message::Status(LinkState::Idle));
-}
-
-#[test]
-fn a_driver_arriving_after_the_headset_left_sees_it_idle() {
-    use openlink_server::control_session::Failure;
-
-    let d = dir("after");
-    let feed = DriverFeed::start(&d).unwrap();
-    feed.on_notice(&Notice::Reached(Stage::Established));
-    feed.on_notice(&Notice::Failed(Failure::PeerClosed(Stage::Established)));
-    let mut driver = Driver::connect(&d);
-    let status = driver.recv_until(|m| matches!(m, Message::Status(_)));
-    assert_eq!(status, Message::Status(LinkState::Idle));
+    driver.recv_until(&mut feed, |m| matches!(m, Message::Welcome { .. }));
+    eventually(&mut feed, |f| f.connected().then_some(()));
+    let body = |x: f32| RigidBody {
+        angular_velocity: [0.0; 3],
+        linear_velocity: [0.0; 3],
+        pose: RenderPose {
+            orientation: [0.0, 0.0, 0.0, 1.0],
+            translation: [x, 1.0, 0.0],
+            time_s: 2.0,
+        },
+    };
+    let t = DiscoTracking {
+        entries: vec![
+            TrackingEntry {
+                body: body(-0.3),
+                status_flags: 15,
+            },
+            TrackingEntry {
+                body: body(0.3),
+                status_flags: 15,
+            },
+        ],
+        head: body(0.0),
+    };
+    let start = Instant::now();
+    feed.send_tracking(&t, 1, None, 2_010_000_000, start);
+    // Same message again, and a newer one too soon: neither is sent.
+    feed.send_tracking(
+        &t,
+        1,
+        None,
+        2_010_000_000,
+        start + Duration::from_millis(10),
+    );
+    feed.send_tracking(&t, 2, None, 2_010_000_000, start + Duration::from_millis(2));
+    feed.send_tracking(
+        &t,
+        3,
+        None,
+        2_020_000_000,
+        start + Duration::from_millis(20),
+    );
+    let Message::Tracking(a) = driver.recv_until(&mut feed, |m| matches!(m, Message::Tracking(_)))
+    else {
+        unreachable!()
+    };
+    assert_eq!((a.sequence, a.age_ns), (0, 10_000_000));
+    assert_eq!(a.left.pose.unwrap().position[0], -0.3);
+    assert_eq!(a.right.pose.unwrap().position[0], 0.3);
+    let Message::Tracking(b) = driver.recv_until(&mut feed, |m| matches!(m, Message::Tracking(_)))
+    else {
+        unreachable!()
+    };
+    assert_eq!((b.sequence, b.age_ns), (1, 20_000_000));
 }

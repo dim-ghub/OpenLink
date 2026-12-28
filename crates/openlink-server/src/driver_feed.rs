@@ -1,475 +1,444 @@
-//! Connects the driver link to the headset session: frames from the driver become the session's
-//! live picture source, and the session's tracking and state go back to the driver.
+//! The SteamVR driver as a picture source for the Disco session (`docs/driver-link.md`).
 //!
-//! The session thread never waits on the driver. A pump thread turns link events into a short
-//! ordered queue of pictures (the stream uses inter-frame prediction, so pictures are never
-//! reordered or repeated; when the queue overflows or a picture is lost the queue is cleared and
-//! a keyframe is requested, and delta pictures are dropped until it arrives). Outgoing messages
-//! use the link's bounded queue.
+//! The driver renders and encodes; this module passes its pictures to the session as they arrive,
+//! newest first, each with the head pose it was rendered for, and sends the headset's tracking,
+//! controller input and connection state back.
 //!
-//! Pictures reach the session as events: after queuing one the pump wakes the session loop (a
-//! `NetEvent::Wake` on the loop's own channel), so a picture waits for no timer. The wake carries
-//! nothing, so a late one for an ended session is ignored; the queue is cleared at every state
-//! change, which is what rejects stale pictures.
+//! What the driver must produce, it learns from the link file, read when SteamVR starts: the
+//! frame rate, bit rate and per-eye picture size, `bottom_up=1` (Disco pictures are flipped
+//! vertically) and the field of view to render (`fov_up`, `fov_down`, `fov_out`, `fov_in`:
+//! thousandths of the tangent, left eye; the right eye is its mirror image). The session names the
+//! same field of view to the headset with every picture, so the headset can place the picture.
 //!
-//! Every picture's journey is timed (driver durations plus this process's queue and write time)
-//! and summarised as p50/p95 for the console.
+//! Tracking: the tracking channel's first entry is taken as the left controller and the second as
+//! the right (the device-input channel's order); an entry is a pose only while its status flags
+//! are non-zero. Controller buttons keep the headset's bits, which are the ones the driver maps.
+//!
+//! Verification: unit tests and a fake driver on loopback. Not yet run with SteamVR or a headset
+//! on this path: which entry is which hand, the vertical flip and the rendered field of view are
+//! inferred, not seen.
 
-use crate::rate_governor::RateGovernor;
-use std::collections::VecDeque;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use openlink_proto::driver_link::{LinkState, Message, Pose, StreamConfig};
-use openlink_proto::media::Image;
-use openlink_proto::tracking;
+use openlink_proto::disco_input::{Controller as InputController, DeviceInput};
+use openlink_proto::driver_link::{
+    Controller, ControllerInput, LinkState, Message, Pose, StreamConfig, Tracking,
+};
+use openlink_proto::reflect::{DiscoTracking, FovPort, RenderPose, TrackingEntry};
 
-use crate::control_session::{Failure, HapticEvent, Notice, Picture, PictureTiming, Stage};
+use crate::disco_server::default_fov;
 use crate::driver_link_io::{DriverLink, LinkEvent};
-use crate::latency::Tracker;
-use crate::listener::NetEvent;
 
-/// Pictures buffered between the driver and the session before the stream is reset.
-const MAX_QUEUE: usize = 6;
+/// The driver renders this much wider and taller than the lenses show, so the headset has picture
+/// to reproject into when the head turns between render and display.
+pub const OVERSCAN: f32 = 1.15;
+/// Tracking goes to the driver at most this often.
+const TRACKING_EVERY: Duration = Duration::from_millis(4);
 
-/// How often the driver gets a latency summary, and the console a line.
-const SUMMARY_EVERY: Duration = Duration::from_secs(1);
-const CONSOLE_EVERY: Duration = Duration::from_secs(10);
-
-/// How long to wait for a requested keyframe before asking again, and before telling the user.
-const KEYFRAME_FIRST_RETRY: Duration = Duration::from_millis(300);
-const KEYFRAME_RETRY: Duration = Duration::from_millis(500);
-const KEYFRAME_REPORT: Duration = Duration::from_secs(2);
-
-/// While a keyframe is needed nothing can be shown, and the encoder never makes one on its own
-/// (its keyframe interval is an hour), so one lost request would freeze the picture for good.
-/// This keeps asking until one arrives.
-#[derive(Debug, Default)]
-struct KeyframeWatch {
-    since: Option<Instant>,
-    asked: Option<Instant>,
-    reported: bool,
+/// What the driver is asked to produce.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FeedSettings {
+    pub refresh_hz: u32,
+    pub bitrate_mbps: u32,
+    /// The whole picture: both eyes side by side.
+    pub width: u32,
+    pub height: u32,
+    /// Per eye, as rendered (left, right).
+    pub fov: [FovPort; 2],
 }
 
-impl KeyframeWatch {
-    /// Returns whether to ask the driver now, and a line for the user if there is news.
-    fn poll(&mut self, now: Instant, waiting: bool) -> (bool, Option<String>) {
-        if !waiting {
-            let was = std::mem::take(self);
-            let line = was.since.filter(|_| was.reported).map(|t| {
-                format!(
-                    "Video: no longer waiting for a keyframe (after {:.1} s).",
-                    now.duration_since(t).as_secs_f32()
-                )
-            });
-            return (false, line);
-        }
-        let since = *self.since.get_or_insert(now);
-        let ask = match self.asked {
-            None => now.duration_since(since) >= KEYFRAME_FIRST_RETRY,
-            Some(t) => now.duration_since(t) >= KEYFRAME_RETRY,
+impl FeedSettings {
+    /// The Quest 3 lenses with [`OVERSCAN`].
+    pub fn new(refresh_hz: u32, bitrate_mbps: u32, width: u32, height: u32) -> Self {
+        let wider = |f: FovPort| FovPort {
+            up: f.up * OVERSCAN,
+            down: f.down * OVERSCAN,
+            left: f.left * OVERSCAN,
+            right: f.right * OVERSCAN,
         };
-        if ask {
-            self.asked = Some(now);
+        let lens = default_fov();
+        // Keep the two eyes exact mirror images, as the link file can only say.
+        let left = wider(lens[0]);
+        let right = FovPort {
+            left: left.right,
+            right: left.left,
+            ..left
+        };
+        Self {
+            refresh_hz,
+            bitrate_mbps,
+            width,
+            height,
+            fov: [left, right],
         }
-        let mut line = None;
-        if !self.reported && now.duration_since(since) >= KEYFRAME_REPORT {
-            self.reported = true;
-            line = Some(
-                "Video: the picture is paused waiting for a keyframe from SteamVR (2 s so far); still asking for one."
-                    .into(),
-            );
-        }
-        (ask, line)
+    }
+
+    /// The lines of the link file after the port and token.
+    pub fn hints(&self) -> String {
+        let milli = |t: f32| (t * 1000.0).round() as i32;
+        let l = self.fov[0];
+        format!(
+            "fps={}\nbitrate_mbps={}\neye_width={}\neye_height={}\nbottom_up=1\n\
+             fov_up={}\nfov_down={}\nfov_out={}\nfov_in={}\n",
+            self.refresh_hz,
+            self.bitrate_mbps,
+            self.width / 2,
+            self.height,
+            milli(l.up),
+            milli(l.down),
+            milli(l.left),
+            milli(l.right),
+        )
+    }
+
+    /// The field of view the driver renders with: the link file's thousandths, read back.
+    pub fn rendered_fov(&self) -> [FovPort; 2] {
+        let back = |t: f32| (t * 1000.0).round() / 1000.0;
+        let l = self.fov[0];
+        let left = FovPort {
+            up: back(l.up),
+            down: back(l.down),
+            left: back(l.left),
+            right: back(l.right),
+        };
+        [
+            left,
+            FovPort {
+                left: left.right,
+                right: left.left,
+                ..left
+            },
+        ]
     }
 }
 
-#[derive(Debug)]
-struct LatencyStats {
-    tracker: Tracker,
-    last_summary: Instant,
-    last_console: Instant,
+/// A picture from the driver.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DriverPicture {
+    /// One HEVC access unit, Annex B.
+    pub data: Vec<u8>,
+    pub render_pose: Option<RenderPose>,
 }
 
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(|p| p.into_inner())
-}
-
+/// The driver link with its state.
 #[derive(Debug)]
 pub struct DriverFeed {
-    link: Arc<DriverLink>,
-    queue: Arc<Mutex<VecDeque<Picture>>>,
-    /// Set while delta pictures are useless: until the next keyframe arrives.
-    need_key: Arc<AtomicBool>,
-    config: Arc<Mutex<Option<StreamConfig>>>,
-    state: Arc<Mutex<LinkState>>,
-    stop: Arc<AtomicBool>,
-    haptics: Arc<AtomicU64>,
-    /// Numbers the tracking sent to the driver. Each session counts from zero, but the driver
-    /// ignores anything not newer than what it has had on this connection.
-    tracking_seq: AtomicU32,
-    haptic_queue: Arc<Mutex<VecDeque<HapticEvent>>>,
-    /// Wakes the session loop when a picture is queued.
-    waker: Arc<Mutex<Option<Sender<NetEvent>>>>,
-    latency: Arc<Mutex<LatencyStats>>,
-    governor: Mutex<RateGovernor>,
-    started: Instant,
-    pump: Option<std::thread::JoinHandle<()>>,
+    link: DriverLink,
+    settings: FeedSettings,
+    state: LinkState,
+    config: Option<StreamConfig>,
+    /// Waiting for a keyframe: predicted pictures before it cannot be decoded.
+    need_key: bool,
+    picture: Option<DriverPicture>,
+    tracking_seq: u32,
+    tracking_sent: Option<(u64, Instant)>,
+    /// The size mismatch has been reported.
+    size_reported: bool,
+    pictures: u64,
 }
 
 impl DriverFeed {
-    pub fn start(dir: &Path) -> Result<Self, String> {
-        Self::start_with(dir, "")
-    }
-
-    /// Like [`Self::start`], with stream settings for the driver (see [`DriverLink::start_with`]).
-    pub fn start_with(dir: &Path, hints: &str) -> Result<Self, String> {
-        let link = Arc::new(DriverLink::start_with(dir, hints)?);
-        let queue = Arc::new(Mutex::new(VecDeque::new()));
-        let need_key = Arc::new(AtomicBool::new(true));
-        let config = Arc::new(Mutex::new(None));
-        let state = Arc::new(Mutex::new(LinkState::Idle));
-        let stop = Arc::new(AtomicBool::new(false));
-        let haptics = Arc::new(AtomicU64::new(0));
-        let haptic_queue = Arc::new(Mutex::new(VecDeque::new()));
-        let waker: Arc<Mutex<Option<Sender<NetEvent>>>> = Arc::new(Mutex::new(None));
-        let latency = Arc::new(Mutex::new(LatencyStats {
-            tracker: Tracker::default(),
-            last_summary: Instant::now(),
-            last_console: Instant::now(),
-        }));
-        let pump = {
-            let waker = Arc::clone(&waker);
-            let (link, queue, need_key, config, state, stop, haptics, haptic_queue) = (
-                Arc::clone(&link),
-                Arc::clone(&queue),
-                Arc::clone(&need_key),
-                Arc::clone(&config),
-                Arc::clone(&state),
-                Arc::clone(&stop),
-                Arc::clone(&haptics),
-                Arc::clone(&haptic_queue),
-            );
-            std::thread::spawn(move || {
-                let mut watch = KeyframeWatch::default();
-                while !stop.load(Ordering::Relaxed) {
-                    let waiting = need_key.load(Ordering::Relaxed)
-                        && link.connected()
-                        && matches!(*lock(&state), LinkState::Starting | LinkState::Streaming);
-                    let (ask, line) = watch.poll(Instant::now(), waiting);
-                    if ask {
-                        link.send(Message::KeyframeRequest);
-                    }
-                    if let Some(line) = line {
-                        crate::launch_io::report(line);
-                    }
-                    let Some(event) = link.wait_event(Duration::from_millis(50)) else {
-                        continue;
-                    };
-                    match event {
-                        LinkEvent::Connected => {
-                            need_key.store(true, Ordering::Relaxed);
-                            lock(&queue).clear();
-                            // A session that ended before this driver arrived is no reason for it
-                            // to act: it sees the headset as idle.
-                            let s = match *lock(&state) {
-                                LinkState::Ended => LinkState::Idle,
-                                s => s,
-                            };
-                            link.send(Message::Status(s));
-                            // The driver's encoder outlives its connection and would carry on
-                            // with predicted pictures, which are useless here.
-                            link.send(Message::KeyframeRequest);
-                        }
-                        LinkEvent::Config(c) => *lock(&config) = Some(c),
-                        LinkEvent::Frame(f) => {
-                            let received_at = Instant::now();
-                            let driver_timing = f.timing;
-                            // Frames are useful only while the headset is ready for them.
-                            if *lock(&state) != LinkState::Streaming
-                                && *lock(&state) != LinkState::Starting
-                            {
-                                continue;
-                            }
-                            let image = if f.keyframe {
-                                match openlink_proto::media::split_annex_b(&f.data) {
-                                    Ok(image) => image,
-                                    Err(_) => {
-                                        need_key.store(true, Ordering::Relaxed);
-                                        continue;
-                                    }
-                                }
-                            } else if need_key.load(Ordering::Relaxed)
-                                || !(f.data.starts_with(&[0, 0, 1])
-                                    || f.data.starts_with(&[0, 0, 0, 1]))
-                            {
-                                continue; // useless without its keyframe, or not an access unit
-                            } else {
-                                Image {
-                                    config: Vec::new(),
-                                    video: f.data,
-                                }
-                            };
-                            let size = lock(&config).as_ref().map(|c| (c.width, c.height));
-                            let picture = Picture {
-                                image,
-                                pose: f.render_pose.map(from_link_pose),
-                                size,
-                                timing: Some(PictureTiming {
-                                    driver: driver_timing,
-                                    received_at,
-                                    popped_at: None,
-                                }),
-                            };
-                            let mut q = lock(&queue);
-                            if f.keyframe {
-                                q.clear(); // everything before a keyframe is obsolete
-                                need_key.store(false, Ordering::Relaxed);
-                            }
-                            q.push_back(picture);
-                            if q.len() > MAX_QUEUE {
-                                q.clear();
-                                need_key.store(true, Ordering::Relaxed);
-                                link.send(Message::KeyframeRequest);
-                            } else if q.len() == 1 {
-                                // The session was idle: wake it. A longer queue already has a
-                                // wake pending, and a busy session drains the rest itself.
-                                drop(q);
-                                if let Some(tx) = lock(&waker).as_ref() {
-                                    let _ = tx.send(NetEvent::Wake);
-                                }
-                            }
-                        }
-                        LinkEvent::Haptic(h) => {
-                            haptics.fetch_add(1, Ordering::Relaxed);
-                            let mut q = lock(&haptic_queue);
-                            if q.len() >= 64 {
-                                q.pop_front();
-                            }
-                            q.push_back(HapticEvent {
-                                hand: h.device,
-                                duration_s: h.duration_s,
-                                frequency_hz: h.frequency_hz,
-                                amplitude: h.amplitude,
-                            });
-                        }
-                        LinkEvent::Bye => {
-                            if let Some(tx) = lock(&waker).as_ref() {
-                                let _ = tx.send(NetEvent::EndSession);
-                            }
-                        }
-                        LinkEvent::Disconnected => {
-                            lock(&queue).clear();
-                            need_key.store(true, Ordering::Relaxed);
-                        }
-                    }
-                }
-            })
-        };
+    /// Opens the link and writes the link file into `dir`.
+    pub fn start(dir: &Path, settings: FeedSettings) -> Result<Self, String> {
+        let link = DriverLink::start_with(dir, &settings.hints())?;
         Ok(Self {
             link,
-            queue,
-            need_key,
-            config,
-            state,
-            stop,
-            haptics,
-            tracking_seq: AtomicU32::new(0),
-            haptic_queue,
-            waker,
-            latency,
-            governor: Mutex::new(RateGovernor::default()),
-            started: Instant::now(),
-            pump: Some(pump),
+            settings,
+            state: LinkState::Idle,
+            config: None,
+            need_key: true,
+            picture: None,
+            tracking_seq: 0,
+            tracking_sent: None,
+            size_reported: false,
+            pictures: 0,
         })
     }
 
-    pub fn port(&self) -> u16 {
-        self.link.port()
-    }
-
-    /// A picture source for the session: each driver frame once, in order.
-    pub fn source(&self) -> Box<dyn FnMut() -> Option<Picture> + Send> {
-        let queue = Arc::clone(&self.queue);
-        Box::new(move || {
-            let mut picture = lock(&queue).pop_front()?;
-            if let Some(t) = picture.timing.as_mut() {
-                t.popped_at = Some(Instant::now());
-            }
-            Some(picture)
-        })
-    }
-
-    /// Where to send a wake-up when a picture is queued: the session loop's own channel.
-    pub fn set_waker(&self, tx: Sender<NetEvent>) {
-        *lock(&self.waker) = Some(tx);
-    }
-
-    /// A source of vibration requests for the session: each one once, in order.
-    pub fn haptic_source(&self) -> Box<dyn FnMut() -> Option<HapticEvent> + Send> {
-        let queue = Arc::clone(&self.haptic_queue);
-        Box::new(move || lock(&queue).pop_front())
-    }
-
-    /// The frame rate the driver announced, if any.
-    pub fn fps(&self) -> Option<u32> {
-        lock(&self.config)
-            .as_ref()
-            .map(|c| (c.fps_milli / 1000).max(1))
-    }
-
-    /// Haptic requests received from the driver so far.
-    pub fn haptic_requests(&self) -> u64 {
-        self.haptics.load(Ordering::Relaxed)
+    pub fn settings(&self) -> &FeedSettings {
+        &self.settings
     }
 
     pub fn connected(&self) -> bool {
         self.link.connected()
     }
 
-    fn set_state(&self, s: LinkState) {
-        let mut cur = lock(&self.state);
-        if *cur != s {
-            *cur = s;
-            self.link.send(Message::Status(s));
+    /// Pictures received from the driver and kept (some may have been replaced by newer ones).
+    pub fn pictures(&self) -> u64 {
+        self.pictures
+    }
+
+    /// Reads what the driver sent. Returns lines for the console.
+    pub fn poll(&mut self) -> Vec<String> {
+        let mut lines = Vec::new();
+        while let Some(ev) = self.link.try_event() {
+            match ev {
+                LinkEvent::Connected => {
+                    lines.push("SteamVR driver connected.".into());
+                    self.picture = None;
+                    self.need_key = true;
+                    self.link.send(Message::Status(self.state));
+                    self.link.send(Message::KeyframeRequest);
+                }
+                LinkEvent::Config(c) => {
+                    if (c.width, c.height) != (self.settings.width, self.settings.height)
+                        && !self.size_reported
+                    {
+                        self.size_reported = true;
+                        lines.push(format!(
+                            "SteamVR renders {}x{}, but {}x{} was offered to the headset: restart SteamVR so the driver reads the new size.",
+                            c.width, c.height, self.settings.width, self.settings.height
+                        ));
+                    }
+                    self.config = Some(c);
+                }
+                LinkEvent::Frame(f) => {
+                    if !self.wants_pictures() || !self.size_matches() {
+                        continue;
+                    }
+                    if f.keyframe {
+                        self.need_key = false;
+                    } else if self.need_key {
+                        continue;
+                    }
+                    if !(f.data.starts_with(&[0, 0, 1]) || f.data.starts_with(&[0, 0, 0, 1])) {
+                        self.need_key = true;
+                        self.link.send(Message::KeyframeRequest);
+                        continue;
+                    }
+                    // Newest wins. A predicted picture must not replace one that was never sent,
+                    // or its reference is lost: then wait for a keyframe instead.
+                    if self.picture.is_some() && !f.keyframe {
+                        self.picture = None;
+                        self.need_key = true;
+                        self.link.send(Message::KeyframeRequest);
+                        continue;
+                    }
+                    self.pictures += 1;
+                    self.picture = Some(DriverPicture {
+                        data: f.data,
+                        render_pose: f.render_pose.map(render_pose),
+                    });
+                }
+                // Vibration is not yet sent to the headset on this protocol.
+                LinkEvent::Haptic(_) => {}
+                LinkEvent::Bye => lines.push("SteamVR is closing.".into()),
+                LinkEvent::Disconnected => {
+                    lines.push("SteamVR driver disconnected.".into());
+                    self.picture = None;
+                    self.need_key = true;
+                    self.config = None;
+                    self.size_reported = false;
+                }
+            }
+        }
+        lines
+    }
+
+    fn wants_pictures(&self) -> bool {
+        matches!(self.state, LinkState::Starting | LinkState::Streaming)
+    }
+
+    fn size_matches(&self) -> bool {
+        self.config
+            .as_ref()
+            .is_none_or(|c| (c.width, c.height) == (self.settings.width, self.settings.height))
+    }
+
+    /// The newest picture not yet taken.
+    pub fn take_picture(&mut self) -> Option<DriverPicture> {
+        self.picture.take()
+    }
+
+    /// Tells the driver about the headset connection. Entering `Starting` asks for a keyframe.
+    pub fn set_state(&mut self, s: LinkState) {
+        if self.state == s {
+            return;
+        }
+        self.state = s;
+        self.link.send(Message::Status(s));
+        if s == LinkState::Starting {
+            self.picture = None;
+            self.need_key = true;
+            self.tracking_sent = None;
+            self.link.send(Message::KeyframeRequest);
         }
     }
 
-    fn record_latency(&self, t: &PictureTiming) -> Option<String> {
-        let mut line = None;
-        let now = Instant::now();
-        let mut stats = lock(&self.latency);
-        stats.tracker.record(t, now);
-        if now.duration_since(stats.last_summary) >= SUMMARY_EVERY {
-            stats.last_summary = now;
-            if let Some(s) = stats.tracker.summary() {
-                self.link.send(Message::Latency(s.to_wire()));
+    /// Sends the newest tracking (message number `count`) unless it was sent already or the last
+    /// one went out less than [`TRACKING_EVERY`] ago.
+    pub fn send_tracking(
+        &mut self,
+        tracking: &DiscoTracking,
+        count: u64,
+        input: Option<DeviceInput>,
+        pc_now_ns: u64,
+        now: Instant,
+    ) {
+        if !self.link.connected() {
+            return;
+        }
+        if let Some((last, at)) = self.tracking_sent {
+            if last == count || now.duration_since(at) < TRACKING_EVERY {
+                return;
             }
         }
-        if now.duration_since(stats.last_console) >= CONSOLE_EVERY {
-            stats.last_console = now;
-            line = stats.tracker.summary().map(|s| s.describe());
-        }
-        line
-    }
-
-    fn now_ms(&self) -> u64 {
-        u64::try_from(self.started.elapsed().as_millis()).unwrap_or(u64::MAX) + 1
-    }
-
-    /// Tells the driver about a new rate share, and returns a console line saying so.
-    fn rate_changed(&self, changed: Option<u16>, cause_ms: Option<u32>) -> Option<String> {
-        let percent = changed?;
-        self.link.send(Message::RateScale { percent });
-        Some(format!(
-            "Video: bit rate now {percent}% of the requested ({} ms of delay or a blocked write on the headset connection).",
-            cause_ms.unwrap_or(0)
-        ))
-    }
-
-    /// The current latency percentiles, if any picture has been timed.
-    pub fn latency_summary(&self) -> Option<crate::latency::Summary> {
-        lock(&self.latency).tracker.summary()
-    }
-
-    /// Forward what the driver needs from a session notice. Returns a latency line for the
-    /// console now and then.
-    pub fn on_notice(&self, n: &Notice) -> Option<String> {
-        match n {
-            Notice::Tracking(t) => {
-                let mut t = (**t).clone();
-                t.sequence = self.tracking_seq.fetch_add(1, Ordering::Relaxed);
-                self.link.send(Message::Tracking(t));
-            }
-            Notice::Reached(Stage::Established) => {
-                // Pictures before this point are useless; the stream must begin with a keyframe.
-                lock(&self.latency).tracker.clear();
-                lock(&self.queue).clear();
-                *lock(&self.governor) = RateGovernor::default();
-                self.link.send(Message::RateScale { percent: 100 });
-                self.need_key.store(true, Ordering::Relaxed);
-                self.set_state(LinkState::Starting);
-                self.link.send(Message::KeyframeRequest);
-            }
-            Notice::Floor { y_m, .. } => {
-                self.link.send(Message::Floor { y_m: *y_m });
-            }
-            Notice::StillImageSent => self.set_state(LinkState::Streaming),
-            Notice::PictureSent(t) => return self.record_latency(t),
-            Notice::LinkDelay { queue_ms } => {
-                let changed = lock(&self.governor).on_delay(self.now_ms(), *queue_ms);
-                return self.rate_changed(changed, Some(*queue_ms));
-            }
-            Notice::WriteStalled { ms } => {
-                let changed = lock(&self.governor).on_stall(self.now_ms());
-                return self.rate_changed(changed, Some(*ms));
-            }
-            // While the socket is behind, the session stops taking pictures, so they pile up in
-            // the queue and the overflow rule above drops them. Asking for a keyframe on every
-            // slow write fed the congestion instead: keyframes are the largest pictures, so each
-            // one caused the next stall. The rate governor above lowers the bit rate instead.
-            Notice::FrameTooLarge { .. } => {
-                // A skipped picture breaks the prediction chain: wait for a fresh keyframe.
-                lock(&self.queue).clear();
-                self.need_key.store(true, Ordering::Relaxed);
-                self.link.send(Message::KeyframeRequest);
-            }
-            // The headset closing the stream itself (its Disconnect button) is told apart from a
-            // drop, so the driver can leave SteamVR only when the user meant to stop.
-            Notice::Failed(Failure::HeadsetClosed(_) | Failure::PeerClosed(_)) => {
-                self.set_state(LinkState::Ended)
-            }
-            Notice::Failed(Failure::EndedHere) => self.set_state(LinkState::Idle),
-            Notice::Failed(_) => self.set_state(LinkState::Disconnected),
-            _ => {}
-        }
-        None
+        self.tracking_sent = Some((count, now));
+        let t = link_tracking(self.tracking_seq, tracking, input, pc_now_ns);
+        self.tracking_seq = self.tracking_seq.wrapping_add(1);
+        self.link.send(Message::Tracking(t));
     }
 }
 
-fn from_link_pose(p: Pose) -> tracking::Pose {
-    tracking::Pose {
+fn link_pose(p: &RenderPose) -> Pose {
+    Pose {
         orientation: p.orientation,
-        position: p.position,
-        timestamp_ns: p.time_ns,
+        position: p.translation,
+        time_ns: (p.time_s * 1e9) as i64,
     }
 }
 
-impl Drop for DriverFeed {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        if let Some(t) = self.pump.take() {
-            let _ = t.join();
-        }
+fn render_pose(p: Pose) -> RenderPose {
+    RenderPose {
+        orientation: p.orientation,
+        translation: p.position,
+        time_s: p.time_ns as f64 / 1e9,
+    }
+}
+
+fn link_input(c: InputController) -> ControllerInput {
+    ControllerInput {
+        pressed: c.buttons,
+        touched: c.touches,
+        trigger: c.trigger,
+        grip: c.grip,
+        stick: c.stick,
+    }
+}
+
+/// The driver link's tracking message for a headset tracking message and the newest input.
+pub fn link_tracking(
+    sequence: u32,
+    t: &DiscoTracking,
+    input: Option<DeviceInput>,
+    pc_now_ns: u64,
+) -> Tracking {
+    let tracked =
+        |i: usize| -> Option<&TrackingEntry> { t.entries.get(i).filter(|e| e.status_flags != 0) };
+    let pose = |i: usize| tracked(i).map(|e| link_pose(&e.body.pose));
+    let velocity = |i: usize| {
+        tracked(i).map(|e| {
+            let (a, l) = (e.body.angular_velocity, e.body.linear_velocity);
+            [a[0], a[1], a[2], l[0], l[1], l[2]]
+        })
+    };
+    let head = link_pose(&t.head.pose);
+    Tracking {
+        sequence,
+        age_ns: (pc_now_ns as i64).saturating_sub(head.time_ns),
+        head: Some(head),
+        left: Controller {
+            pose: pose(0),
+            input: input.and_then(|i| i.left).map(link_input),
+        },
+        right: Controller {
+            pose: pose(1),
+            input: input.and_then(|i| i.right).map(link_input),
+        },
+        velocities: [velocity(0), velocity(1)],
     }
 }
 
 #[cfg(test)]
-mod watch_tests {
+mod tests {
     use super::*;
+    use openlink_proto::reflect::RigidBody;
+
+    fn body(x: f32, t: f64) -> RigidBody {
+        RigidBody {
+            angular_velocity: [0.1, 0.2, 0.3],
+            linear_velocity: [1.0, 2.0, 3.0],
+            pose: RenderPose {
+                orientation: [0.0, 0.0, 0.0, 1.0],
+                translation: [x, 1.0, -0.5],
+                time_s: t,
+            },
+        }
+    }
 
     #[test]
-    fn asks_again_until_a_keyframe_arrives_and_reports_a_long_wait() {
-        let t0 = Instant::now();
-        let at = |ms| t0 + Duration::from_millis(ms);
-        let mut w = KeyframeWatch::default();
-        assert_eq!(w.poll(at(0), true), (false, None));
-        assert_eq!(w.poll(at(299), true), (false, None));
-        assert!(w.poll(at(300), true).0);
-        assert!(!w.poll(at(500), true).0);
-        assert!(w.poll(at(800), true).0);
-        let (ask, line) = w.poll(at(2_000), true);
-        assert!(ask && line.unwrap().contains("paused"));
-        assert!(w.poll(at(2_600), true).1.is_none(), "reported once");
-        assert!(
-            w.poll(at(30_000), false)
-                .1
-                .unwrap()
-                .contains("no longer waiting")
+    fn hints_name_the_size_flip_and_field_of_view() {
+        let s = FeedSettings::new(90, 60, 3840, 1920);
+        let h = s.hints();
+        for line in [
+            "fps=90",
+            "bitrate_mbps=60",
+            "eye_width=1920",
+            "eye_height=1920",
+            "bottom_up=1",
+        ] {
+            assert!(h.lines().any(|l| l == line), "{line} missing from {h}");
+        }
+        // Quest 3 left eye: up 44, down 55, out 54, in 40 degrees, times the overscan.
+        let milli = |d: f32| (d.to_radians().tan() * OVERSCAN * 1000.0).round() as i32;
+        for (k, d) in [("up", 44.0), ("down", 55.0), ("out", 54.0), ("in", 40.0)] {
+            assert!(
+                h.lines().any(|l| l == format!("fov_{k}={}", milli(d))),
+                "fov_{k} in {h}"
+            );
+        }
+        let f = s.rendered_fov();
+        assert_eq!(f[0].left, f[1].right);
+        assert_eq!(f[0].right, f[1].left);
+        assert_eq!(f[0].up, milli(44.0) as f32 / 1000.0);
+    }
+
+    #[test]
+    fn tracking_maps_entries_to_hands_and_skips_untracked_ones() {
+        let t = DiscoTracking {
+            entries: vec![
+                TrackingEntry {
+                    body: body(-0.2, 10.0),
+                    status_flags: 15,
+                },
+                TrackingEntry {
+                    body: body(0.2, 10.001),
+                    status_flags: 0,
+                },
+                TrackingEntry {
+                    body: body(9.0, 0.0),
+                    status_flags: 0,
+                },
+            ],
+            head: body(0.0, 10.002),
+        };
+        let input = DeviceInput {
+            left: Some(InputController {
+                status: 1,
+                buttons: 0x100,
+                touches: 0x1,
+                trigger: 0.25,
+                grip: 0.5,
+                stick: [0.1, -0.2],
+            }),
+            right: None,
+        };
+        let m = link_tracking(7, &t, Some(input), 10_012_000_000);
+        assert_eq!(m.sequence, 7);
+        assert_eq!(m.age_ns, 10_000_000);
+        assert_eq!(m.head.unwrap().time_ns, 10_002_000_000);
+        let left = m.left.pose.unwrap();
+        assert_eq!(left.position, [-0.2, 1.0, -0.5]);
+        assert_eq!(left.time_ns, 10_000_000_000);
+        assert!(m.right.pose.is_none(), "untracked entry");
+        let li = m.left.input.unwrap();
+        assert_eq!(
+            (li.pressed, li.touched, li.trigger, li.grip),
+            (0x100, 1, 0.25, 0.5)
         );
-        assert_eq!(w.poll(at(31_000), false), (false, None));
+        assert!(m.right.input.is_none());
+        assert_eq!(m.velocities[0], Some([0.1, 0.2, 0.3, 1.0, 2.0, 3.0]));
+        assert_eq!(m.velocities[1], None);
     }
 }
