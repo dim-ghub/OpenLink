@@ -39,10 +39,10 @@ install on the headset. Games run in SteamVR on your Linux PC.
 | Pairing (confirmed on the headset) | Works |
 | Reconnecting a paired headset | Works |
 | Head tracking | Works |
-| Controller buttons, sticks and triggers | Decoded by the server; not yet passed to SteamVR |
-| Controller tracking | Not yet |
+| Controller buttons, sticks and triggers | Decoded and passed to SteamVR (`--steamvr`); untested in SteamVR |
+| Controller tracking | Decoded and passed to SteamVR (`--steamvr`); untested in SteamVR |
 | Video (test pattern from the server) | Works: about 65 frames a second at 72 Hz |
-| Games in SteamVR | Not yet: the SteamVR driver is not connected to the new protocol |
+| Games in SteamVR | Connected (`--steamvr`), not yet tried with a headset |
 | Haptics | Not yet |
 | Headset audio and microphone | Not yet |
 | Start with Steam | Plugin updated for the new pairing; untested |
@@ -113,8 +113,9 @@ openlink run
 ```
 
 `openlink run` waits for a paired headset, serves it again each time it reconnects, and stops with
-Ctrl-C. Until the SteamVR driver is connected, both show a moving test pattern (or a file given with
-`--video`).
+Ctrl-C. Both show a moving test pattern (or a file given with `--video`). With `--steamvr` they
+stream SteamVR instead: start the server first, then SteamVR, so the driver reads the picture size,
+refresh rate and bit rate the server offers the headset.
 
 Other useful commands:
 

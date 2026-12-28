@@ -475,11 +475,41 @@ pub fn invite_lens_fov(invite_records: &[V0Record<'_>]) -> Option<[FovPort; 2]> 
     Some([eye("leftLens")?, eye("rightLens")?])
 }
 
-fn read_rigid_body_pose(r: &mut V2Reader<'_>) -> Result<RenderPose, ProtoError> {
+/// A tracked body: velocities and pose (`::xrs::XrsRigidBodyPose`; accelerations are skipped).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RigidBody {
+    /// Radians per second, tracking space.
+    pub angular_velocity: [f32; 3],
+    /// Metres per second, tracking space.
+    pub linear_velocity: [f32; 3],
+    pub pose: RenderPose,
+}
+
+/// One `trackingEntries` element: a body and its `statusFlags`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TrackingEntry {
+    pub body: RigidBody,
+    pub status_flags: u32,
+}
+
+/// The leading members of a tracking-channel message (`::xrs::XrsDiscoTracking`, version 2).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DiscoTracking {
+    pub entries: Vec<TrackingEntry>,
+    pub head: RigidBody,
+}
+
+fn read_vec3(r: &mut V2Reader<'_>) -> Result<[f32; 3], ProtoError> {
+    let mut v = r.struct_body()?;
+    Ok([v.f32()?, v.f32()?, v.f32()?])
+}
+
+fn read_rigid_body(r: &mut V2Reader<'_>) -> Result<RigidBody, ProtoError> {
     let mut body = r.struct_body()?;
-    for _ in 0..4 {
-        body.struct_body()?; // angular/linear velocity and acceleration
-    }
+    let angular_velocity = read_vec3(&mut body)?;
+    let linear_velocity = read_vec3(&mut body)?;
+    body.struct_body()?; // angular acceleration
+    body.struct_body()?; // linear acceleration
     let mut pose = body.struct_body()?;
     let mut q = pose.struct_body()?;
     let orientation = [q.f32()?, q.f32()?, q.f32()?, q.f32()?];
@@ -487,18 +517,39 @@ fn read_rigid_body_pose(r: &mut V2Reader<'_>) -> Result<RenderPose, ProtoError> 
     let translation = [t.f32()?, t.f32()?, t.f32()?];
     pose.skip_padding()?;
     let time_s = pose.f64()?;
-    Ok(RenderPose {
-        orientation,
-        translation,
-        time_s,
+    Ok(RigidBody {
+        angular_velocity,
+        linear_velocity,
+        pose: RenderPose {
+            orientation,
+            translation,
+            time_s,
+        },
     })
+}
+
+/// Decodes a tracking-channel message: every tracking entry and the head.
+pub fn parse_tracking(b: &[u8]) -> Result<DiscoTracking, ProtoError> {
+    let mut top = V2Reader::new(b).struct_body()?;
+    let entries = top
+        .struct_array()?
+        .into_iter()
+        .map(|mut e| {
+            let body = read_rigid_body(&mut e)?;
+            let flags = e.bytes(4)?;
+            Ok(TrackingEntry {
+                body,
+                status_flags: u32::from_le_bytes(flags.try_into().expect("4 bytes")),
+            })
+        })
+        .collect::<Result<Vec<_>, ProtoError>>()?;
+    let head = read_rigid_body(&mut top)?;
+    Ok(DiscoTracking { entries, head })
 }
 
 /// Tracking-channel message (`::xrs::XrsDiscoTracking`, version 2): the head pose.
 pub fn tracking_head_pose(b: &[u8]) -> Result<RenderPose, ProtoError> {
-    let mut top = V2Reader::new(b).struct_body()?;
-    top.struct_array()?; // trackingEntries
-    read_rigid_body_pose(&mut top)
+    parse_tracking(b).map(|t| t.head.pose)
 }
 
 /// One eye's mesh grid side (vertices per row) in [`rectify_mesh`].
@@ -739,6 +790,11 @@ mod tests {
         assert_eq!(&v2_rigid_body(&head)[..2], &[0xc0, 0x01]);
         let built = tracking_message(&[(other, 7); 3], &head).unwrap();
         assert_eq!(tracking_head_pose(&built).unwrap(), head);
+        let t = parse_tracking(&built).unwrap();
+        assert_eq!(t.entries.len(), 3);
+        assert_eq!(t.entries[2].status_flags, 7);
+        assert_eq!(t.entries[2].body.pose, other);
+        assert_eq!(t.head.pose, head);
         assert_eq!(tracking_head_pose(&msg).unwrap(), head);
         assert!(tracking_head_pose(&msg[..msg.len() / 2]).is_err());
     }

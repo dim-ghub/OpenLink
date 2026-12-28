@@ -48,14 +48,19 @@ pub struct StreamArgs {
     pub port: u16,
     /// Play this HEVC file in a loop instead of the live test pattern (Annex B, side by side,
     /// bottom-up, no B-frames, at --width by --height).
-    #[arg(long)]
+    #[arg(long, conflicts_with = "steamvr")]
     pub video: Option<std::path::PathBuf>,
+    /// Stream SteamVR: pictures come from the OpenLink SteamVR driver, and head and controller
+    /// tracking and controller input go to it. Start SteamVR after the server, so the driver
+    /// reads the picture size, refresh rate and bit rate.
+    #[arg(long)]
+    pub steamvr: bool,
     /// ffmpeg HEVC encoder for the test pattern: `hevc_vaapi` (GPU) or `libx265` (software).
     #[arg(long, default_value = "hevc_vaapi")]
     pub codec: String,
-    /// Test pattern bit rate in Mb/s.
-    #[arg(long, default_value_t = 40)]
-    pub bitrate_mbps: u32,
+    /// Video bit rate in Mb/s (default: 40 for the test pattern, 100 for SteamVR).
+    #[arg(long, value_parser = clap::value_parser!(u32).range(5..=500))]
+    pub bitrate_mbps: Option<u32>,
     /// The ffmpeg program for the test pattern.
     #[arg(long, env = "OPENLINK_FFMPEG")]
     pub ffmpeg: Option<std::path::PathBuf>,
@@ -89,13 +94,16 @@ impl StreamArgs {
                     .clone()
                     .unwrap_or_else(crate::disco_encoder::default_ffmpeg),
                 codec: self.codec.clone(),
-                bitrate_mbps: self.bitrate_mbps,
+                bitrate_mbps: self
+                    .bitrate_mbps
+                    .unwrap_or(if self.steamvr { 100 } else { 40 }),
             },
             refresh_hz: self.refresh_hz,
             width: self.width,
             height: self.height,
             record: self.record.clone(),
             show_input: self.show_input,
+            steamvr: self.steamvr,
         }
     }
 }

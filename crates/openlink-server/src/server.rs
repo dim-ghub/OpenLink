@@ -36,9 +36,11 @@ use crate::commands::{EXIT_INVALID_INPUT, EXIT_RUNTIME};
 use crate::disco_encoder::{PatternConfig, PatternEncoder};
 use crate::disco_server::{Config, DiscoSession, Event, RECORDED_CHANNELS};
 use crate::discovery::{Advertisement, DISCO_PROTOCOL_VERSION, Responder, disco_service};
+use crate::driver_feed::{DriverFeed, FeedSettings};
 use crate::identity::{from_key, load_or_create};
 use crate::keystore::{Slot, open_raw_store};
 use crate::mdns_io::{MulticastSocket, serve as serve_mdns};
+use openlink_proto::driver_link::LinkState;
 
 /// The certificate's issue time moves in steps this long, so the certificate (which the headset
 /// remembers) stays the same across restarts while staying inside its one-year validity.
@@ -61,6 +63,8 @@ pub struct Options {
     pub record: Option<std::path::PathBuf>,
     /// Report controller buttons and touches when they change.
     pub show_input: bool,
+    /// Stream SteamVR through the OpenLink driver instead of `video` or the test pattern.
+    pub steamvr: bool,
 }
 
 /// Switches a running [`serve`] reads.
@@ -224,6 +228,8 @@ pub enum Source {
         encoder: Option<PatternEncoder>,
         last: Option<Vec<u8>>,
     },
+    /// SteamVR's pictures through the OpenLink driver, each sent once as it arrives.
+    Driver(Box<DriverFeed>),
 }
 
 impl Source {
@@ -231,6 +237,16 @@ impl Source {
     pub fn from_options(opts: &Options) -> Result<Self, String> {
         if !(1..=120).contains(&opts.refresh_hz) {
             return Err("the refresh rate must be between 1 and 120".into());
+        }
+        if opts.steamvr {
+            let settings = FeedSettings::new(
+                opts.refresh_hz,
+                opts.pattern.bitrate_mbps,
+                opts.width,
+                opts.height,
+            );
+            let feed = DriverFeed::start(&crate::driver_link_io::default_dir()?, settings)?;
+            return Ok(Source::Driver(Box::new(feed)));
         }
         if let Some(path) = &opts.video {
             let video =
@@ -285,6 +301,30 @@ impl Source {
                 }
                 Ok(last.clone())
             }
+            Self::Driver(_) => Ok(None),
+        }
+    }
+
+    /// Whether pictures are taken at each refresh ([`Self::picture`]); the driver's are sent as
+    /// they arrive instead.
+    fn paced(&self) -> bool {
+        !matches!(self, Self::Driver(_))
+    }
+
+    /// Reads the driver link between connections, so the driver is answered and its pictures
+    /// do not pile up.
+    fn idle(&mut self, notify: &mut dyn FnMut(Notice)) {
+        if let Self::Driver(feed) = self {
+            for line in feed.poll() {
+                notify(Notice::Line(line));
+            }
+            drop(feed.take_picture());
+        }
+    }
+
+    fn set_link_state(&mut self, state: LinkState) {
+        if let Self::Driver(feed) = self {
+            feed.set_state(state);
         }
     }
 
@@ -513,7 +553,8 @@ pub fn serve(
                     }
                 }
                 Err(e) if e.kind() == ErrorKind::WouldBlock => {
-                    std::thread::sleep(Duration::from_millis(50));
+                    source.idle(notify);
+                    std::thread::sleep(Duration::from_millis(20));
                 }
                 Err(e) => return Err(format!("accept failed: {e}")),
             }
@@ -564,6 +605,7 @@ pub fn serve_connection(
         .map_err(|e| format!("TLS handshake: {e}"))?;
     tracing::info!("headset connected (TLS established)");
     notify(Notice::Connected);
+    source.set_link_state(LinkState::Starting);
     let mut session = DiscoSession::new(cfg);
     s.set_read_timeout(Some(Duration::from_millis(2)))
         .map_err(io)?;
@@ -575,9 +617,40 @@ pub fn serve_connection(
     *sent = 0;
     let mut reported = std::collections::HashSet::new();
     let mut shown_input = String::new();
+    let mut headset_ended = false;
+    let paced = source.paced();
     let result = (|| -> Result<(), String> {
         while !stop.load(Ordering::Relaxed) {
-            if Instant::now() >= next_picture {
+            if let Source::Driver(feed) = &mut *source {
+                for line in feed.poll() {
+                    notify(Notice::Line(line));
+                }
+                if session.picture_ready(now_ns()) {
+                    feed.set_state(LinkState::Streaming);
+                    if let Some(p) = feed.take_picture() {
+                        let pose = p.render_pose.or(session.head_pose());
+                        let fov = feed.settings().rendered_fov();
+                        if let Some(m) = session.rendered_picture(&p.data, pose, fov, now_ns()) {
+                            *sent += 1;
+                            s.write_all(&tls.seal(&m)).map_err(io)?;
+                            if *sent == 1 {
+                                notify(Notice::Streaming);
+                            }
+                        }
+                    }
+                }
+                if let Some((t, count)) = session.tracking() {
+                    let headset_now = session.headset_time_ns(now_ns());
+                    feed.send_tracking(
+                        t,
+                        count,
+                        session.device_input(),
+                        headset_now,
+                        Instant::now(),
+                    );
+                }
+            }
+            if paced && Instant::now() >= next_picture {
                 next_picture += period;
                 let picture = if session.picture_ready(now_ns()) {
                     source.picture()?
@@ -621,11 +694,17 @@ pub fn serve_connection(
                             s.write_all(&tls.seal(&replies)).map_err(io)?;
                         }
                     }
-                    Some(SessionEvent::Closed) => return Ok(()),
+                    Some(SessionEvent::Closed) => {
+                        headset_ended = true;
+                        return Ok(());
+                    }
                     None => break,
                 }
             }
             for ev in session.take_events() {
+                if ev == Event::Disconnected {
+                    headset_ended = true;
+                }
                 // The headset repeats some messages every second: name each unanswered kind once.
                 if let Event::UnknownControl { .. } = ev {
                     if !reported.insert(format!("{ev:?}")) {
@@ -656,6 +735,13 @@ pub fn serve_connection(
         Ok(())
     })();
     source.pause();
+    // The driver closes SteamVR a while after the headset itself ends the session (`Ended`), not
+    // after a network failure.
+    source.set_link_state(if headset_ended && result.is_ok() {
+        LinkState::Ended
+    } else {
+        LinkState::Disconnected
+    });
     if let Some(r) = recorder {
         let _ = r.note("connection ended");
         let _ = r.flush();

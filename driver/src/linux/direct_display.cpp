@@ -219,6 +219,7 @@ bool DirectDisplay::ensure_encoder() {
     params.bitrate_kbps = applied_kbps_;
     params.intra_only = intra_only_;
     params.min_qp = min_qp_;
+    params.bottom_up = bottom_up_;
     std::string reason;
     auto made = VaapiEncoder::create(render_node_.c_str(), params, reason);
     {

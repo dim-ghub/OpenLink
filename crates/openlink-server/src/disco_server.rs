@@ -19,7 +19,9 @@ use openlink_proto::disco_ripc::Capabilities;
 use openlink_proto::disco_ripc::{self, KIND_CALL, KIND_LOOKUP, KIND_SETUP_BUFFER_STREAM, Packet};
 use openlink_proto::disco_session::{self as session, SESSION_STREAMING, StreamOffer};
 use openlink_proto::disco_video::{self, Picture, PictureConfig};
-use openlink_proto::reflect::{self, FovPort, FrameData, FrameTiming, RenderPose, djb2};
+use openlink_proto::reflect::{
+    self, DiscoTracking, FovPort, FrameData, FrameTiming, RenderPose, djb2,
+};
 
 /// RUNTIMEIPC topics: on 0 the headset is the server, on 1 the PC is.
 const RIPC_REVERSE_TOPIC: u32 = 0;
@@ -133,6 +135,9 @@ pub struct DiscoSession {
     mesh_sent: bool,
     session_types: HashMap<Vec<u8>, u32>,
     head: Option<RenderPose>,
+    tracking: Option<DiscoTracking>,
+    /// Tracking messages decoded so far.
+    tracking_count: u64,
     fov: [FovPort; 2],
     frame: u64,
     events: Vec<Event>,
@@ -156,6 +161,8 @@ impl DiscoSession {
             mesh_sent: false,
             session_types: HashMap::new(),
             head: None,
+            tracking: None,
+            tracking_count: 0,
             fov: default_fov(),
             frame: 0,
             events: Vec::new(),
@@ -197,6 +204,16 @@ impl DiscoSession {
         self.head
     }
 
+    /// The newest tracking message (head and tracked controllers), and how many have arrived.
+    pub fn tracking(&self) -> Option<(&DiscoTracking, u64)> {
+        self.tracking.as_ref().map(|t| (t, self.tracking_count))
+    }
+
+    /// The lenses' field of view, from the headset's invite (Quest 3 values before it).
+    pub fn lens_fov(&self) -> [FovPort; 2] {
+        self.fov
+    }
+
     /// The newest controller state from the device-input channel.
     pub fn device_input(&self) -> Option<DeviceInput> {
         self.input
@@ -214,6 +231,18 @@ impl DiscoSession {
     /// One encoded picture message (HEVC access unit, side by side, bottom-up), carrying the
     /// newest head pose. `None` until [`Self::picture_ready`].
     pub fn picture(&mut self, access_unit: &[u8], now_ns: u64) -> Option<Vec<u8>> {
+        self.rendered_picture(access_unit, self.head, self.fov, now_ns)
+    }
+
+    /// Like [`Self::picture`], for a picture rendered elsewhere (the SteamVR driver): with the
+    /// head pose and field of view it was rendered with, which the headset reprojects from.
+    pub fn rendered_picture(
+        &mut self,
+        access_unit: &[u8],
+        render_pose: Option<RenderPose>,
+        fov: [FovPort; 2],
+        now_ns: u64,
+    ) -> Option<Vec<u8>> {
         if !self.picture_ready(now_ns) {
             return None;
         }
@@ -223,8 +252,8 @@ impl DiscoSession {
         let now_s = headset_now_ns as f64 / 1e9;
         let lead_s = 2.0 / f64::from(self.cfg.offer.refresh_hz.max(1));
         let meta = disco_video::metadata_section(&reflect::frame_data(&FrameData {
-            render_pose: self.head,
-            fov: Some(self.fov),
+            render_pose,
+            fov: Some(fov),
             present_index: self.frame,
             timing: FrameTiming {
                 target_deadline_s: now_s + lead_s,
@@ -306,13 +335,15 @@ impl DiscoSession {
                 }
             }
             if Some(m.topic) == self.channel_topic("TrackingChannel") {
-                if let Some(pose) =
-                    disco_video::channel_body(b).and_then(|t| reflect::tracking_head_pose(t).ok())
+                if let Some(t) =
+                    disco_video::channel_body(b).and_then(|t| reflect::parse_tracking(t).ok())
                 {
                     if self.head.is_none() {
                         self.events.push(Event::HeadTracking);
                     }
-                    self.head = Some(pose);
+                    self.head = Some(t.head.pose);
+                    self.tracking = Some(t);
+                    self.tracking_count += 1;
                 }
                 return Vec::new();
             }
