@@ -1,7 +1,7 @@
 //! Per-user protected storage for this PC's secrets: the server's TLS private key, which is this
 //! PC's identity to headsets (a Disco headset remembers the certificate made from it and keeps
 //! its own trust; the PC stores nothing about the headset). Kept in the Secret Service (GNOME
-//! Keyring, KWallet) via the `keyring` crate. Nothing here is ever written to the repository,
+//! Keyring, KWallet) via `keyring-core` and its zbus Secret Service store. Nothing here is ever written to the repository,
 //! logs or CI artifacts.
 //!
 //! Headless fallback: a `0600` file in the user's state directory, used only
@@ -11,7 +11,9 @@
 //! operation fails with guidance instead of degrading.
 
 use std::path::PathBuf;
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
+
+use keyring_core::Error as KeyringError;
 
 use thiserror::Error;
 
@@ -71,14 +73,24 @@ impl KeyringStore {
         }
     }
 
-    fn entry(&self) -> Result<keyring::Entry, StoreError> {
-        keyring::Entry::new(SERVICE, &self.account).map_err(map_keyring)
+    fn entry(&self) -> Result<keyring_core::Entry, StoreError> {
+        if STORE_READY.is_err() {
+            return Err(map_keyring(KeyringError::NoDefaultStore));
+        }
+        keyring_core::Entry::new(SERVICE, &self.account).map_err(map_keyring)
     }
 }
 
-fn map_keyring(e: keyring::Error) -> StoreError {
+/// Installs the Secret Service store once, on first use.
+static STORE_READY: LazyLock<Result<(), KeyringError>> = LazyLock::new(|| {
+    let store = zbus_secret_service_keyring_store::Store::new()?;
+    keyring_core::set_default_store(store);
+    Ok(())
+});
+
+fn map_keyring(e: KeyringError) -> StoreError {
     match e {
-        keyring::Error::NoDefaultStore | keyring::Error::NoStorageAccess(_) => StoreError::Unavailable(
+        KeyringError::NoDefaultStore | KeyringError::NoStorageAccess(_) => StoreError::Unavailable(
             "Protected credential storage is unavailable. On Linux, start a Secret Service provider \
              (for example GNOME Keyring or KWallet) and unlock it. On a headless machine you can \
              opt in to a user-only file with OPENLINK_STORE=file; it is not encrypted."
@@ -92,7 +104,7 @@ impl RawStore for KeyringStore {
     fn get(&self) -> Result<Option<Vec<u8>>, StoreError> {
         match self.entry()?.get_secret() {
             Ok(bytes) => Ok(Some(bytes)),
-            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(KeyringError::NoEntry) => Ok(None),
             Err(e) => Err(map_keyring(e)),
         }
     }
@@ -104,7 +116,7 @@ impl RawStore for KeyringStore {
     fn remove(&self) -> Result<bool, StoreError> {
         match self.entry()?.delete_credential() {
             Ok(()) => Ok(true),
-            Err(keyring::Error::NoEntry) => Ok(false),
+            Err(KeyringError::NoEntry) => Ok(false),
             Err(e) => Err(map_keyring(e)),
         }
     }
