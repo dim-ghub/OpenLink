@@ -439,6 +439,7 @@ pub fn serve_connection(
     let period = Duration::from_secs(1) / refresh_hz;
     let mut next_picture = Instant::now();
     let mut sent = 0u64;
+    let mut reported = std::collections::HashSet::new();
     let result = (|| -> Result<(), String> {
         while !stop.load(Ordering::Relaxed) {
             if Instant::now() >= next_picture {
@@ -484,6 +485,12 @@ pub fn serve_connection(
                 }
             }
             for ev in session.take_events() {
+                // The headset repeats some messages every second: name each unanswered kind once.
+                if let Event::UnknownControl { .. } = ev {
+                    if !reported.insert(format!("{ev:?}")) {
+                        continue;
+                    }
+                }
                 report(&ev, out);
             }
             let recorded = session.take_recorded();
