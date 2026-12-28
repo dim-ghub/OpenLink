@@ -165,6 +165,26 @@ The tangents set the angular extent of each eye's half of the picture. **[V]**
 The struct has further members that have not been needed yet (`recetifyMeshId`, `envBlendMode`,
 and others). **[I]**
 
+## Controller input
+
+The device-input channel carries one version-2 message per tracking update (about 550 a second
+on one Quest 3). Its leading members are not understood. Then comes an array of three
+controller entries, 61 bytes each: left, right, and one unused (all zero). **[V]**
+
+| offset | member |
+|---|---|
+| 0 | `u8` status: 100 for a connected controller, 0 for the unused entry (battery level?) **[I]** |
+| 1 | `u32` buttons: A `0x1`, B `0x2`, right stick `0x4`, X `0x100`, Y `0x200`, left stick `0x400`, menu `0x40000000`, any stick click also `0x80000000` |
+| 5 | `u32` touches: A/X `0x1`, B/Y `0x2`, stick `0x4`, trigger `0x8`, held `0x10` **[I]**, thumb rest `0x20` |
+| 9 | `f32` trigger, 1.0 released, 0.0 fully pressed |
+| 13 | `f32` grip, the same way |
+| 17 | thumbstick: a struct of `f32 x, y` (x right, y up) |
+| 26 | further members, not decoded |
+
+The Meta button never reaches the PC. The hands and skeleton channels sent nothing in that
+session (hand tracking off). Derived from one recorded session in which each control was used
+in a known order; the recording is not published. **[V]**
+
 ## Throughput
 
 Pictures travel over the one TCP connection. On one Wi-Fi 6 link (about 1% of segments

@@ -14,6 +14,7 @@
 use std::collections::HashMap;
 
 use openlink_proto::disco::{self, ControlRequest, Message, PAIRING_TOPIC, STATE_TOPIC};
+use openlink_proto::disco_input::{self, DeviceInput};
 use openlink_proto::disco_ripc::{self, KIND_CALL, KIND_LOOKUP, KIND_SETUP_BUFFER_STREAM, Packet};
 use openlink_proto::disco_session::{self as session, SESSION_STREAMING, StreamOffer};
 use openlink_proto::disco_video::{self, Picture, PictureConfig};
@@ -99,6 +100,8 @@ pub enum Event {
     PictureChannelReady,
     /// The first head pose arrived on the tracking channel (pictures carry it from now on).
     HeadTracking,
+    /// The first controller state arrived on the device-input channel.
+    ControllerInput,
     Disconnected,
     UnknownCall {
         method: u32,
@@ -134,6 +137,7 @@ pub struct DiscoSession {
     frame: u64,
     events: Vec<Event>,
     recorded: Vec<(String, Vec<u8>)>,
+    input: Option<DeviceInput>,
     /// The current pairing exchange is being answered.
     pairing_answered: bool,
     /// The headset's clock minus ours (ns), from its clock-sync requests.
@@ -156,6 +160,7 @@ impl DiscoSession {
             frame: 0,
             events: Vec::new(),
             recorded: Vec::new(),
+            input: None,
             pairing_answered: false,
             headset_offset_ns: None,
         }
@@ -190,6 +195,11 @@ impl DiscoSession {
     /// The newest head pose from the tracking channel.
     pub fn head_pose(&self) -> Option<RenderPose> {
         self.head
+    }
+
+    /// The newest controller state from the device-input channel.
+    pub fn device_input(&self) -> Option<DeviceInput> {
+        self.input
     }
 
     /// Whether the headset is ready for pictures.
@@ -301,6 +311,17 @@ impl DiscoSession {
                         self.events.push(Event::HeadTracking);
                     }
                     self.head = Some(pose);
+                }
+                return Vec::new();
+            }
+            if Some(m.topic) == self.channel_topic("DeviceInputChannel") {
+                if let Some(input) = disco_video::channel_body(b)
+                    .and_then(|p| disco_input::parse_device_input(p).ok())
+                {
+                    if self.input.is_none() {
+                        self.events.push(Event::ControllerInput);
+                    }
+                    self.input = Some(input);
                 }
                 return Vec::new();
             }
