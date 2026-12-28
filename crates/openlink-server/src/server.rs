@@ -640,14 +640,9 @@ pub fn serve_connection(
                     }
                 }
                 if let Some((t, count)) = session.tracking() {
-                    let headset_now = session.headset_time_ns(now_ns());
-                    feed.send_tracking(
-                        t,
-                        count,
-                        session.device_input(),
-                        headset_now,
-                        Instant::now(),
-                    );
+                    // The headset stamps tracking with the PC's clock (it learns it from the
+                    // clock-sync replies), unlike its own picture timing.
+                    feed.send_tracking(t, count, session.device_input(), now_ns(), Instant::now());
                 }
             }
             if paced && Instant::now() >= next_picture {

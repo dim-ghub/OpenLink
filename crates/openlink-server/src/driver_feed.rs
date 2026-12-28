@@ -273,7 +273,7 @@ impl DriverFeed {
         tracking: &DiscoTracking,
         count: u64,
         input: Option<DeviceInput>,
-        headset_now_ns: u64,
+        pc_now_ns: u64,
         now: Instant,
     ) {
         if !self.link.connected() {
@@ -285,7 +285,7 @@ impl DriverFeed {
             }
         }
         self.tracking_sent = Some((count, now));
-        let t = link_tracking(self.tracking_seq, tracking, input, headset_now_ns);
+        let t = link_tracking(self.tracking_seq, tracking, input, pc_now_ns);
         self.tracking_seq = self.tracking_seq.wrapping_add(1);
         self.link.send(Message::Tracking(t));
     }
@@ -322,7 +322,7 @@ pub fn link_tracking(
     sequence: u32,
     t: &DiscoTracking,
     input: Option<DeviceInput>,
-    headset_now_ns: u64,
+    pc_now_ns: u64,
 ) -> Tracking {
     let tracked =
         |i: usize| -> Option<&TrackingEntry> { t.entries.get(i).filter(|e| e.status_flags != 0) };
@@ -336,7 +336,7 @@ pub fn link_tracking(
     let head = link_pose(&t.head.pose);
     Tracking {
         sequence,
-        age_ns: (headset_now_ns as i64).saturating_sub(head.time_ns),
+        age_ns: (pc_now_ns as i64).saturating_sub(head.time_ns),
         head: Some(head),
         left: Controller {
             pose: pose(0),
