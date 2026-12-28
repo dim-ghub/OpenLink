@@ -87,8 +87,11 @@ Everything below was enough to reach streaming with a test server. **[V]** unles
      `gpuStreamChannelDidCreate`: `width`, `height`, `imageSize` and `encoderConfig` (`numSlices`,
      `codec`, `fps`, and so on).
 8. **Video packets** on the picture channel's topic:
-   - Header: `u8 0, u8 0, u8 header length, u16 flags`, then LEB128 frame id, sequence, timestamp
-     (ns) and `0`.
+   - Header: `u8 0, u8 0, u8 header length, u16 flags`, then LEB128 frame id, packet number,
+     timestamp (ns) and `0`.
+   - The packet number counts packets within one picture (0 when it is not split). The headset
+     discards a packet numbered over 2048 ("Discarding invalid packet seq"). Sending the
+     picture count there stopped the picture after 2048 pictures (28 s at 72 Hz). **[V]**
    - With flag `0x01`, a LEB128 metadata length.
    - With flags `0x200 | 0x400`, a count of 1, a length and a Thrift-compact config of six i32
      fields. The values shown on hardware were 0, width, height, 2, 2 and 1; the fixed ones' meanings are unknown

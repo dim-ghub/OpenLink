@@ -235,7 +235,9 @@ impl DiscoSession {
         }));
         let body = Picture {
             frame_id: self.frame,
-            sequence: self.frame,
+            // The packet's number within this picture, not a running count: the headset rejects
+            // numbers over 2048, which a running count passes after 2048 pictures.
+            packet: 0,
             timestamp_ns: headset_now_ns,
             metadata: &meta,
             config: Some(PictureConfig {
@@ -822,6 +824,31 @@ mod tests {
         assert_eq!(pic[0].topic, 15);
         assert!(pic[0].body.ends_with(&[0, 0, 0, 1, 0x40]));
         assert!(s.take_events().contains(&Event::PictureChannelReady));
+
+        // Past 2048 pictures the frame id keeps counting and the packet number stays 0.
+        let mut last = Vec::new();
+        for i in 0..3000u64 {
+            last = s
+                .picture(&[0, 0, 0, 1, 0x40], POOL_SETTLE_NS + 20 + i)
+                .unwrap();
+        }
+        let body = &decode_all(&last)[0].body;
+        let mut r = &body[5..];
+        let mut leb = || {
+            let (mut v, mut shift) = (0u64, 0);
+            loop {
+                let b = r[0];
+                r = &r[1..];
+                v |= u64::from(b & 0x7f) << shift;
+                shift += 7;
+                if b & 0x80 == 0 {
+                    return v;
+                }
+            }
+        };
+        let frame_id = leb();
+        assert!(frame_id > 2048, "frame id {frame_id}");
+        assert_eq!(leb(), 0, "packet number");
     }
 
     #[test]

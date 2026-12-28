@@ -70,7 +70,9 @@ impl PictureConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Picture<'a> {
     pub frame_id: u64,
-    pub sequence: u64,
+    /// The packet's number within the picture (0 for an unsplit picture). The headset discards
+    /// a packet numbered over 2048 (seen in its code and on hardware).
+    pub packet: u64,
     /// Presentation time in nanoseconds.
     pub timestamp_ns: u64,
     /// The metadata section (`u32 0` and an `XrsFrameData` message), or empty for none.
@@ -87,7 +89,7 @@ impl Picture<'_> {
         let mut flags = FLAGS_BASE;
         let mut fields = Vec::new();
         put_leb(&mut fields, self.frame_id);
-        put_leb(&mut fields, self.sequence);
+        put_leb(&mut fields, self.packet);
         put_leb(&mut fields, self.timestamp_ns);
         put_leb(&mut fields, 0);
         if !self.metadata.is_empty() {
@@ -204,7 +206,7 @@ mod tests {
         let meta = metadata_section(&[1, 0, 9, 9, 9, 9]);
         let pic = Picture {
             frame_id: 200,
-            sequence: 3,
+            packet: 3,
             timestamp_ns: 1,
             metadata: &meta,
             config: Some(PictureConfig {
