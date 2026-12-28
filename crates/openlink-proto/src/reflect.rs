@@ -226,6 +226,11 @@ impl<'a> V2Reader<'a> {
         self.p
     }
 
+    /// The bytes not read yet.
+    pub fn bytes_left(&self) -> &'a [u8] {
+        &self.b[self.p..]
+    }
+
     pub fn bytes(&mut self, n: usize) -> Result<&'a [u8], ProtoError> {
         let end =
             self.p

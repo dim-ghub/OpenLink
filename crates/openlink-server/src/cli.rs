@@ -208,6 +208,9 @@ pub enum Command {
         /// layout). It holds headset tracking data: keep it private.
         #[arg(long)]
         record: Option<std::path::PathBuf>,
+        /// Print controller buttons and touches when they change.
+        #[arg(long)]
+        show_input: bool,
     },
     /// Advertise this PC to headsets over mDNS until interrupted (diagnostic).
     /// Only advertises: nothing accepts connections, so a headset that selects it will fail.

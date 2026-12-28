@@ -16,6 +16,7 @@ pub mod builtin;
 pub mod capnp;
 pub mod control;
 pub mod disco;
+pub mod disco_input;
 pub mod disco_ripc;
 pub mod disco_session;
 pub mod disco_video;

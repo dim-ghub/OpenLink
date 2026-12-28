@@ -60,6 +60,7 @@ fn execute(
             width,
             height,
             record,
+            show_input,
         } => crate::disco_cmd::disco(
             &crate::disco_cmd::DiscoArgs {
                 address: *address,
@@ -77,6 +78,7 @@ fn execute(
                 width: *width,
                 height: *height,
                 record: record.clone(),
+                show_input: *show_input,
             },
             out,
             err,

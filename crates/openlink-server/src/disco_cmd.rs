@@ -25,6 +25,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use openlink_proto::disco_input::{Controller, DeviceInput};
 use openlink_proto::disco_session::StreamOffer;
 use openlink_proto::disco_video::split_access_units;
 use openlink_tls::{Randomness, ServerHandshake, SessionEvent};
@@ -59,6 +60,8 @@ pub struct DiscoArgs {
     pub height: u32,
     /// Write the headset's tracking and input messages here (see the module notes).
     pub record: Option<std::path::PathBuf>,
+    /// Print controller buttons and touches when they change.
+    pub show_input: bool,
 }
 
 /// Writes recorded channel messages as text lines, timed from its creation.
@@ -374,6 +377,7 @@ fn run(args: &DiscoArgs, source: &mut Source, out: &mut impl Write) -> Result<()
                         &stop,
                         clock,
                         recorder.as_mut(),
+                        args.show_input,
                         out,
                     ) {
                         Ok(()) => tracing::info!("headset connection ended"),
@@ -405,6 +409,7 @@ pub fn serve_connection(
     stop: &AtomicBool,
     clock: Instant,
     mut recorder: Option<&mut Recorder>,
+    show_input: bool,
     out: &mut impl Write,
 ) -> Result<(), String> {
     let now_ns = || clock.elapsed().as_nanos() as u64 + CLOCK_BASE_NS;
@@ -440,6 +445,7 @@ pub fn serve_connection(
     let mut next_picture = Instant::now();
     let mut sent = 0u64;
     let mut reported = std::collections::HashSet::new();
+    let mut shown_input = String::new();
     let result = (|| -> Result<(), String> {
         while !stop.load(Ordering::Relaxed) {
             if Instant::now() >= next_picture {
@@ -493,6 +499,15 @@ pub fn serve_connection(
                 }
                 report(&ev, out);
             }
+            if show_input {
+                if let Some(input) = session.device_input() {
+                    let line = describe_input(&input);
+                    if line != shown_input {
+                        let _ = writeln!(out, "{line}");
+                        shown_input = line;
+                    }
+                }
+            }
             let recorded = session.take_recorded();
             if let Some(r) = recorder.as_deref_mut() {
                 for (channel, payload) in &recorded {
@@ -510,6 +525,53 @@ pub fn serve_connection(
     }
     let _ = writeln!(out, "Sent {sent} pictures.");
     result
+}
+
+/// Buttons, touches and fully pressed triggers and grips of both controllers, as one line.
+fn describe_input(input: &DeviceInput) -> String {
+    use openlink_proto::disco_input::{button, touch};
+    let hand = |c: Option<Controller>, lower: &'static str, upper: &'static str| {
+        let Some(c) = c else {
+            return "-".to_string();
+        };
+        let mut names: Vec<&str> = [
+            (button::A | button::X, lower),
+            (button::B | button::Y, upper),
+            (button::RIGHT_STICK | button::LEFT_STICK, "stick"),
+            (button::MENU, "menu"),
+        ]
+        .iter()
+        .filter(|(bit, _)| c.buttons & bit != 0)
+        .map(|&(_, n)| n)
+        .collect();
+        if c.trigger > 0.5 {
+            names.push("trigger");
+        }
+        if c.grip > 0.5 {
+            names.push("grip");
+        }
+        let touched: Vec<&str> = [
+            (touch::LOWER_BUTTON, lower),
+            (touch::UPPER_BUTTON, upper),
+            (touch::STICK, "stick"),
+            (touch::TRIGGER, "trigger"),
+            (touch::THUMB_REST, "rest"),
+        ]
+        .iter()
+        .filter(|(bit, _)| c.touches & bit != 0)
+        .map(|&(_, n)| n)
+        .collect();
+        format!(
+            "pressed [{}] touched [{}]",
+            names.join(" "),
+            touched.join(" ")
+        )
+    };
+    format!(
+        "left {} | right {}",
+        hand(input.left, "X", "Y"),
+        hand(input.right, "A", "B")
+    )
 }
 
 fn report(ev: &Event, out: &mut impl Write) {
@@ -531,6 +593,7 @@ fn report(ev: &Event, out: &mut impl Write) {
         }
         Event::PictureChannelReady => "Picture channel ready.",
         Event::HeadTracking => "Head tracking received.",
+        Event::ControllerInput => "Controller input received.",
         Event::Disconnected => "The headset ended the session.",
         Event::UnknownControl { topic, version, ty } => {
             tracing::warn!(topic, version, ty, "unanswered control message");
@@ -543,6 +606,39 @@ fn report(ev: &Event, out: &mut impl Write) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn input_line_names_buttons_and_touches() {
+        use openlink_proto::disco_input::{button, touch};
+        let idle = Controller {
+            status: 100,
+            buttons: 0,
+            touches: touch::HELD,
+            trigger: 0.0,
+            grip: 0.0,
+            stick: [0.0, 0.0],
+        };
+        let input = DeviceInput {
+            left: Some(Controller {
+                buttons: button::Y | button::MENU,
+                grip: 0.9,
+                ..idle
+            }),
+            right: Some(Controller {
+                touches: touch::LOWER_BUTTON | touch::THUMB_REST,
+                ..idle
+            }),
+        };
+        assert_eq!(
+            describe_input(&input),
+            "left pressed [Y menu grip] touched [] | right pressed [] touched [A rest]"
+        );
+        let none = DeviceInput {
+            left: None,
+            right: None,
+        };
+        assert_eq!(describe_input(&none), "left - | right -");
+    }
 
     #[test]
     fn recorder_writes_one_line_per_message() {
