@@ -28,7 +28,7 @@ use sha2::{Digest, Sha256};
 use crate::commands::{EXIT_INVALID_INPUT, EXIT_RUNTIME};
 use crate::disco_encoder::{PatternConfig, PatternEncoder};
 use crate::disco_server::{Config, DiscoSession, Event};
-use crate::discovery::{Advertisement, Responder, disco_service};
+use crate::discovery::{Advertisement, DISCO_PROTOCOL_VERSION, Responder, disco_service};
 use crate::identity::{from_key, load_or_create};
 use crate::mdns_io::{MulticastSocket, serve};
 use crate::pair_cmd::{now_unix, resolve_address};
@@ -227,7 +227,7 @@ fn run(args: &DiscoArgs, source: &mut Source, out: &mut impl Write) -> Result<()
             "cannot open the mDNS socket on {address}: {e}\nhint: the firewall must allow UDP 5353."
         )
     })?;
-    let service = disco_service(port, &uuid_text, "OpenLink", env!("CARGO_PKG_VERSION"))
+    let service = disco_service(port, &uuid_text, "OpenLink", DISCO_PROTOCOL_VERSION)
         .ok_or("advertisement too long")?;
     let responder = Responder::new(Advertisement {
         address,
@@ -405,6 +405,10 @@ fn report(ev: &Event, out: &mut impl Write) {
         Event::PictureChannelReady => "Picture channel ready.",
         Event::HeadTracking => "Head tracking received.",
         Event::Disconnected => "The headset ended the session.",
+        Event::UnknownControl { topic, version, ty } => {
+            tracing::warn!(topic, version, ty, "unanswered control message");
+            return;
+        }
     };
     let _ = writeln!(out, "{line}");
 }
