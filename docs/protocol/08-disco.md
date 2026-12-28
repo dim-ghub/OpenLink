@@ -320,3 +320,25 @@ the session within 6 s. So they are taken off the channel but never reach the ha
 handling. The cause is unknown. Candidates: the variant or outer layout, or the thread having no
 VrApi handle in this mode (it then skips silently).
 
+### What PC data on pooled channels may need
+
+Haptics and audio playback fail the same way, and both channels have buffer pools (16 buffers),
+unlike the mesh channel. Known so far **[I]**:
+
+- The 30-byte channel handshake is pass 0 of a three-pass buffer-pool handshake
+  (`BufferPoolHandshakeHelper`): the client (headset) writes passes 0 and 2, the server (PC)
+  writes pass 1. The PC currently echoes the headset's pass 0 as its pass 1, and sends both
+  echoes.
+- After 18 zero bytes, each pass holds `u16 reflectVersion` (3), then an
+  `RPCHandshakeCapabilities`: `bufferPoolInfo` (`clientToServerBufferPoolId`,
+  `serverToClientBufferPoolId`, both `u32`) and a list of `RPCHandshakeCapability`. The bytes
+  are the same on every channel: `03 00 00 05 00 00 00 01 01 00 00 00`.
+- Inside a pool buffer, the headset writes a `u32` chunk header (0 for a message in one piece)
+  before the message. With the 18-byte transport header, that makes the 22-byte prefix seen on
+  every channel message.
+- The headset's channel bridge (`BufferStreamThread` in the link service) passes each message on
+  as metadata plus a list of buffer handles.
+
+The likely gap is the server's pass 1: it may have to name a server-to-client pool of its own
+before the headset reads PC data from pool buffers.
+
