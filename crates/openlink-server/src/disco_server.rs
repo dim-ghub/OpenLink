@@ -834,7 +834,11 @@ mod tests {
     #[test]
     fn queues_microphone_blocks() {
         let mut s = DiscoSession::new(cfg());
-        let wire = [setup("MeshChannel").encode(), setup("AudioChannel").encode()].concat();
+        let wire = [
+            setup("MeshChannel").encode(),
+            setup("AudioChannel").encode(),
+        ]
+        .concat();
         s.receive(&wire, 0).unwrap();
         let block = openlink_proto::disco_audio::audio_message(&[1, 0, 2, 0], 5);
         for _ in 0..MAX_MICROPHONE_BLOCKS + 3 {
