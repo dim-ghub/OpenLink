@@ -194,7 +194,8 @@ pub enum Command {
         /// The ffmpeg program (default: `OPENLINK_FFMPEG`, else `ffmpeg` on PATH).
         #[arg(long)]
         ffmpeg: Option<std::path::PathBuf>,
-        /// Answer a headset that asks to pair (the code is then confirmed on the headset).
+        /// Let a new headset pair (the code is then confirmed on the headset). A headset that is
+        /// already paired reconnects without it.
         #[arg(long)]
         accept_pairing: bool,
         #[arg(long, default_value_t = 72)]

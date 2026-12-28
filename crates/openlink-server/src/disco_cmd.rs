@@ -514,8 +514,14 @@ pub fn serve_connection(
 
 fn report(ev: &Event, out: &mut impl Write) {
     let line = match ev {
-        Event::PairingRequested => {
-            "The headset asks to pair. With --accept-pairing, confirm the code on the headset."
+        Event::PairingRequested {
+            auto_confirm: true, ..
+        } => "Paired headset reconnecting.",
+        Event::PairingRequested { answered: true, .. } => {
+            "A new headset asks to pair: confirm the code on the headset."
+        }
+        Event::PairingRequested { .. } => {
+            "A new headset asks to pair. To allow it, restart with --accept-pairing and confirm the code on the headset."
         }
         Event::PairingConcluded(Some(2)) => "Pairing completed.",
         Event::PairingConcluded(_) => "Pairing ended without success.",

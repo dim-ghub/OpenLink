@@ -61,7 +61,8 @@ pub struct Config {
     pub uuid_text: String,
     pub display_name: String,
     pub offer: StreamOffer,
-    /// Answer the headset's pairing exchange (it then asks the user to confirm on the headset).
+    /// Answer a new headset's pairing exchange (it then asks the user to confirm on the headset).
+    /// A headset that already trusts this PC (auto-confirm) is answered regardless.
     pub accept_pairing: bool,
     /// Fresh per connection.
     pub server_random: [u8; 32],
@@ -83,7 +84,13 @@ impl std::fmt::Debug for Config {
 /// Things the caller may want to report.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
-    PairingRequested,
+    /// The headset asks to pair. `auto_confirm`: it already trusts this PC (a reconnect).
+    /// `answered`: the session goes ahead (always for a reconnect, else only with
+    /// [`Config::accept_pairing`]).
+    PairingRequested {
+        auto_confirm: bool,
+        answered: bool,
+    },
     /// `ConcludePairing` result (2 = success).
     PairingConcluded(Option<u32>),
     SessionInvited {
@@ -127,6 +134,8 @@ pub struct DiscoSession {
     frame: u64,
     events: Vec<Event>,
     recorded: Vec<(String, Vec<u8>)>,
+    /// The current pairing exchange is being answered.
+    pairing_answered: bool,
     /// The headset's clock minus ours (ns), from its clock-sync requests.
     headset_offset_ns: Option<i64>,
 }
@@ -147,6 +156,7 @@ impl DiscoSession {
             frame: 0,
             events: Vec::new(),
             recorded: Vec::new(),
+            pairing_answered: false,
             headset_offset_ns: None,
         }
     }
@@ -428,15 +438,18 @@ impl DiscoSession {
                 self.events.push(Event::Disconnected);
                 Some(disco::ack(0x21))
             }
-            ControlRequest::PairingRequest => {
-                self.events.push(Event::PairingRequested);
-                self.cfg.accept_pairing.then(|| disco::ack(0x11))
+            ControlRequest::PairingRequest { auto_confirm } => {
+                self.pairing_answered = auto_confirm || self.cfg.accept_pairing;
+                self.events.push(Event::PairingRequested {
+                    auto_confirm,
+                    answered: self.pairing_answered,
+                });
+                self.pairing_answered.then(|| disco::ack(0x11))
             }
             ControlRequest::ExchangingCert => self
-                .cfg
-                .accept_pairing
+                .pairing_answered
                 .then(|| disco::exchanging_cert_ack(&[], &[], &self.cfg.server_random)),
-            ControlRequest::AwaitingUser => self.cfg.accept_pairing.then(|| disco::ack(0x31)),
+            ControlRequest::AwaitingUser => self.pairing_answered.then(|| disco::ack(0x31)),
             ControlRequest::ConcludePairing { result } => {
                 self.events.push(Event::PairingConcluded(result));
                 None
@@ -588,21 +601,43 @@ mod tests {
 
     #[test]
     fn pairing_is_answered_only_when_accepted() {
-        let wire = [
-            control(PAIRING_TOPIC, 3, 0x10, 40).encode(),
-            control(PAIRING_TOPIC, 1, 0x20, 304).encode(),
-            control(PAIRING_TOPIC, 1, 0x30, 8).encode(),
-        ]
-        .concat();
+        let exchange = |auto_confirm: bool| {
+            let mut req = control(PAIRING_TOPIC, 3, 0x10, 48);
+            req.body[12] = u8::from(auto_confirm);
+            [
+                req.encode(),
+                control(PAIRING_TOPIC, 1, 0x20, 304).encode(),
+                control(PAIRING_TOPIC, 1, 0x30, 8).encode(),
+            ]
+            .concat()
+        };
         let mut s = DiscoSession::new(cfg());
-        let out = decode_all(&s.receive(&wire, 0).unwrap());
+        let out = decode_all(&s.receive(&exchange(false), 0).unwrap());
         assert_eq!(out.len(), 3);
         assert_eq!(&out[1].body[16..48], &[7; 32]);
-        assert_eq!(s.take_events(), vec![Event::PairingRequested]);
+        assert_eq!(
+            s.take_events(),
+            vec![Event::PairingRequested {
+                auto_confirm: false,
+                answered: true
+            }]
+        );
+
         let mut c = cfg();
         c.accept_pairing = false;
+        // A new headset is not answered without accept_pairing...
+        let mut s = DiscoSession::new(c.clone());
+        assert!(s.receive(&exchange(false), 0).unwrap().is_empty());
+        assert_eq!(
+            s.take_events(),
+            vec![Event::PairingRequested {
+                auto_confirm: false,
+                answered: false
+            }]
+        );
+        // ...but one that already trusts this PC is.
         let mut s = DiscoSession::new(c);
-        assert!(s.receive(&wire, 0).unwrap().is_empty());
+        assert_eq!(decode_all(&s.receive(&exchange(true), 0).unwrap()).len(), 3);
     }
 
     #[test]

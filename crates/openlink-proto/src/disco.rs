@@ -169,7 +169,11 @@ pub enum ControlRequest {
         index: u32,
     },
     Disconnect,
-    PairingRequest,
+    /// `PairingReq` (version 3): `auto_confirm` is the u32 at byte 12, set when the headset
+    /// already trusts this PC and will not ask the user (checked against the headset's own log). The request ends with a 16-byte pairing-attempt id.
+    PairingRequest {
+        auto_confirm: bool,
+    },
     ExchangingCert,
     AwaitingUser,
     /// `ConcludePairing`: 2 = success, 10 = timeout (other values as observed).
@@ -193,7 +197,9 @@ pub fn classify(m: &Message) -> Option<ControlRequest> {
             index: le32(&m.body, 44)?,
         },
         (STATE_TOPIC, 1, 0x20) => ControlRequest::Disconnect,
-        (PAIRING_TOPIC, 3, 0x10) => ControlRequest::PairingRequest,
+        (PAIRING_TOPIC, 3, 0x10) => ControlRequest::PairingRequest {
+            auto_confirm: le32(&m.body, 12).is_some_and(|v| v != 0),
+        },
         (PAIRING_TOPIC, 1, 0x20) => ControlRequest::ExchangingCert,
         (PAIRING_TOPIC, 1, 0x30) => ControlRequest::AwaitingUser,
         (PAIRING_TOPIC, 1, 0x41) => ControlRequest::ConcludePairing {
@@ -315,6 +321,18 @@ mod tests {
         assert_eq!(
             classify(&m(STATE_TOPIC, tc)),
             Some(ControlRequest::TopicCreate { index: 1 })
+        );
+        let mut pair = header(3, 0x10, 48);
+        assert_eq!(
+            classify(&m(PAIRING_TOPIC, pair.clone())),
+            Some(ControlRequest::PairingRequest {
+                auto_confirm: false
+            })
+        );
+        pair[12] = 1;
+        assert_eq!(
+            classify(&m(PAIRING_TOPIC, pair)),
+            Some(ControlRequest::PairingRequest { auto_confirm: true })
         );
         let mut done = header(1, 0x41, 12);
         done[8..12].copy_from_slice(&2u32.to_le_bytes());
