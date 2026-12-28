@@ -43,6 +43,16 @@ const METHODS: [&str; 6] = [
     "sessionClientDidTerminate",
 ];
 
+/// Stream channels whose messages [`Config::record_input`] keeps: tracking and input only. The
+/// audio (microphone) and camera channels are never recorded.
+pub const RECORDED_CHANNELS: [&str; 5] = [
+    "TrackingChannel",
+    "DeviceInputChannel",
+    "InputControlChannel",
+    "HandsChannel",
+    "SkeletonChannel",
+];
+
 /// Per-connection settings.
 #[derive(Clone)]
 pub struct Config {
@@ -57,6 +67,8 @@ pub struct Config {
     pub server_random: [u8; 32],
     pub system_id: u64,
     pub process_id: u32,
+    /// Keep the headset's messages on [`RECORDED_CHANNELS`] for [`DiscoSession::take_recorded`].
+    pub record_input: bool,
 }
 
 impl std::fmt::Debug for Config {
@@ -114,6 +126,7 @@ pub struct DiscoSession {
     fov: [FovPort; 2],
     frame: u64,
     events: Vec<Event>,
+    recorded: Vec<(String, Vec<u8>)>,
 }
 
 impl DiscoSession {
@@ -131,6 +144,7 @@ impl DiscoSession {
             fov: default_fov(),
             frame: 0,
             events: Vec::new(),
+            recorded: Vec::new(),
         }
     }
 
@@ -153,6 +167,11 @@ impl DiscoSession {
     /// Events since the last call.
     pub fn take_events(&mut self) -> Vec<Event> {
         std::mem::take(&mut self.events)
+    }
+
+    /// Messages kept for recording since the last call: channel name and channel payload.
+    pub fn take_recorded(&mut self) -> Vec<(String, Vec<u8>)> {
+        std::mem::take(&mut self.recorded)
     }
 
     /// The newest head pose from the tracking channel.
@@ -235,6 +254,14 @@ impl DiscoSession {
                     }
                 }
                 return out;
+            }
+            if self.cfg.record_input {
+                let i = (m.topic - FIRST_CHANNEL_TOPIC) as usize;
+                if let Some(name) = self.channels.get(i) {
+                    if RECORDED_CHANNELS.contains(&name.as_str()) {
+                        self.recorded.push((name.clone(), b.clone()));
+                    }
+                }
             }
             if Some(m.topic) == self.channel_topic("TrackingChannel") {
                 if let Some(pose) =
@@ -460,6 +487,7 @@ mod tests {
             server_random: [7; 32],
             system_id: 42,
             process_id: 5,
+            record_input: false,
         }
     }
 
@@ -552,6 +580,33 @@ mod tests {
     }
 
     #[test]
+    fn records_only_tracking_and_input_channels() {
+        let mut c = cfg();
+        c.record_input = true;
+        let mut s = DiscoSession::new(c);
+        let wire = [
+            setup("MeshChannel").encode(),
+            setup("TrackingChannel").encode(),
+            setup("AudioChannel").encode(),
+        ]
+        .concat();
+        s.receive(&wire, 0).unwrap();
+        let data = disco_video::channel_payload(&[1, 2, 3, 4]);
+        for topic in [2, 3, 4] {
+            let m = Message {
+                topic,
+                body: data.clone(),
+            };
+            s.receive(&m.encode(), 0).unwrap();
+        }
+        assert_eq!(
+            s.take_recorded(),
+            vec![("TrackingChannel".to_string(), data)]
+        );
+        assert!(s.take_recorded().is_empty());
+    }
+
+    #[test]
     fn unanswered_pairing_message_is_reported() {
         // The older version-1 PairingReq is not answered, but it must not pass silently.
         let mut s = DiscoSession::new(cfg());
@@ -638,6 +693,7 @@ mod tests {
         assert!(s.receive(&wire.encode(), 0).unwrap().is_empty());
         assert_eq!(s.head_pose(), Some(head));
         assert!(s.take_events().contains(&Event::HeadTracking));
+        assert!(s.take_recorded().is_empty()); // recording is off
 
         // Picture topic, then pool handshake, then pictures after the settle time.
         assert!(s.picture(&[0, 0, 0, 1], 0).is_none());

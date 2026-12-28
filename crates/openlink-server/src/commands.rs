@@ -59,6 +59,7 @@ fn execute(
             refresh_hz,
             width,
             height,
+            record,
         } => crate::disco_cmd::disco(
             &crate::disco_cmd::DiscoArgs {
                 address: *address,
@@ -75,6 +76,7 @@ fn execute(
                 refresh_hz: *refresh_hz,
                 width: *width,
                 height: *height,
+                record: record.clone(),
             },
             out,
             err,

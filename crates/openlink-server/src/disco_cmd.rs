@@ -12,7 +12,12 @@
 //! pictures received, no queue drops; the live pattern was also shown (1088 received, no drops).
 //! Those runs used a test identity the headset already trusted;
 //! the command's own setup (identity from the key store, the advertisement, `--accept-pairing`
-//! with a new headset) has not been run against a headset.
+//! with a new headset) was later run by the user: a new pairing confirmed on the headset, then
+//! the live pattern shown.
+//!
+//! `--record FILE` writes the headset's tracking and input messages ([`RECORDED_CHANNELS`]) to a
+//! local file, one line each (`time_ms channel hex`), to work out their layout. The file holds
+//! the headset's tracking data: it is created owner-only and must never be committed or shared.
 
 use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
@@ -27,7 +32,7 @@ use sha2::{Digest, Sha256};
 
 use crate::commands::{EXIT_INVALID_INPUT, EXIT_RUNTIME};
 use crate::disco_encoder::{PatternConfig, PatternEncoder};
-use crate::disco_server::{Config, DiscoSession, Event};
+use crate::disco_server::{Config, DiscoSession, Event, RECORDED_CHANNELS};
 use crate::discovery::{Advertisement, DISCO_PROTOCOL_VERSION, Responder, disco_service};
 use crate::identity::{from_key, load_or_create};
 use crate::mdns_io::{MulticastSocket, serve};
@@ -52,6 +57,60 @@ pub struct DiscoArgs {
     pub refresh_hz: u32,
     pub width: u32,
     pub height: u32,
+    /// Write the headset's tracking and input messages here (see the module notes).
+    pub record: Option<std::path::PathBuf>,
+}
+
+/// Writes recorded channel messages as text lines, timed from its creation.
+#[derive(Debug)]
+pub struct Recorder {
+    file: std::io::BufWriter<std::fs::File>,
+    start: Instant,
+}
+
+impl Recorder {
+    /// Creates (or truncates) `path`, owner-only on Unix.
+    pub fn create(path: &std::path::Path) -> std::io::Result<Self> {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut r = Self::from_file(options.open(path)?);
+        r.note("openlink disco input recording: time_ms channel payload_hex")?;
+        r.note("holds headset tracking data: keep it private, never commit it")?;
+        Ok(r)
+    }
+
+    fn from_file(file: std::fs::File) -> Self {
+        Self {
+            file: std::io::BufWriter::new(file),
+            start: Instant::now(),
+        }
+    }
+
+    fn ms(&self) -> f64 {
+        self.start.elapsed().as_secs_f64() * 1000.0
+    }
+
+    /// A `#` comment line with the current time.
+    pub fn note(&mut self, text: &str) -> std::io::Result<()> {
+        writeln!(self.file, "# {:.1} {text}", self.ms())
+    }
+
+    pub fn message(&mut self, channel: &str, payload: &[u8]) -> std::io::Result<()> {
+        write!(self.file, "{:.1} {channel} ", self.ms())?;
+        for b in payload {
+            write!(self.file, "{b:02x}")?;
+        }
+        writeln!(self.file)
+    }
+
+    pub fn flush(&mut self) -> std::io::Result<()> {
+        self.file.flush()
+    }
 }
 
 /// Encoder settings for the live test pattern.
@@ -248,6 +307,20 @@ fn run(args: &DiscoArgs, source: &mut Source, out: &mut impl Write) -> Result<()
         height: args.height,
         ..StreamOffer::default()
     };
+    let mut recorder = match &args.record {
+        Some(path) => {
+            let r = Recorder::create(path)
+                .map_err(|e| format!("cannot create {}: {e}", path.display()))?;
+            let _ = writeln!(
+                out,
+                "Recording tracking and input ({}) to {}. It holds headset tracking data: keep it private.",
+                RECORDED_CHANNELS.join(", "),
+                path.display()
+            );
+            Some(r)
+        }
+        None => None,
+    };
     let clock = Instant::now();
     let result = (|| -> Result<(), String> {
         while !stop.load(Ordering::Relaxed) {
@@ -264,6 +337,7 @@ fn run(args: &DiscoArgs, source: &mut Source, out: &mut impl Write) -> Result<()
                         server_random: random()?,
                         system_id: u64::from_le_bytes(random()?),
                         process_id: std::process::id(),
+                        record_input: recorder.is_some(),
                     };
                     let randomness = Randomness::generate().map_err(|e| e.to_string())?;
                     match serve_connection(
@@ -275,6 +349,7 @@ fn run(args: &DiscoArgs, source: &mut Source, out: &mut impl Write) -> Result<()
                         args.refresh_hz,
                         &stop,
                         clock,
+                        recorder.as_mut(),
                         out,
                     ) {
                         Ok(()) => tracing::info!("headset connection ended"),
@@ -305,6 +380,7 @@ pub fn serve_connection(
     refresh_hz: u32,
     stop: &AtomicBool,
     clock: Instant,
+    mut recorder: Option<&mut Recorder>,
     out: &mut impl Write,
 ) -> Result<(), String> {
     let now_ns = || clock.elapsed().as_nanos() as u64 + CLOCK_BASE_NS;
@@ -352,6 +428,9 @@ pub fn serve_connection(
                     s.write_all(&tls.seal(&m)).map_err(io)?;
                     if sent == 1 {
                         let _ = writeln!(out, "Sending pictures.");
+                        if let Some(r) = recorder.as_deref_mut() {
+                            r.note("pictures started").map_err(io)?;
+                        }
                     }
                 }
                 if next_picture < Instant::now() {
@@ -382,11 +461,21 @@ pub fn serve_connection(
             for ev in session.take_events() {
                 report(&ev, out);
             }
+            let recorded = session.take_recorded();
+            if let Some(r) = recorder.as_deref_mut() {
+                for (channel, payload) in &recorded {
+                    r.message(channel, payload).map_err(io)?;
+                }
+            }
         }
         let _ = s.write_all(&tls.close_notify());
         Ok(())
     })();
     source.pause();
+    if let Some(r) = recorder {
+        let _ = r.note("connection ended");
+        let _ = r.flush();
+    }
     let _ = writeln!(out, "Sent {sent} pictures.");
     result
 }
@@ -416,6 +505,31 @@ fn report(ev: &Event, out: &mut impl Write) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recorder_writes_one_line_per_message() {
+        let dir = std::env::temp_dir().join(format!("openlink-rec-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("input.txt");
+        let mut r = Recorder::create(&path).unwrap();
+        r.message("TrackingChannel", &[0x00, 0xab, 0x10]).unwrap();
+        r.flush().unwrap();
+        drop(r);
+        let text = std::fs::read_to_string(&path).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 3);
+        assert!(lines[0].starts_with("# "));
+        let fields: Vec<&str> = lines[2].split(' ').collect();
+        assert_eq!(&fields[1..], &["TrackingChannel", "00ab10"]);
+        assert!(fields[0].parse::<f64>().is_ok());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o077, 0, "owner-only");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn issue_time_is_stable_within_a_step_and_never_ahead() {
