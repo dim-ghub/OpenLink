@@ -51,6 +51,12 @@ pub fn txt_data(pairs: &[(&str, &str)]) -> Option<Vec<u8>> {
 
 /// The Disco service on `port`. `uuid` (lower-case hyphenated) must be the one the server
 /// later sends in its `ConnectAck`; `display_name` is shown in the headset's PC list.
+/// Endpoint protocol version advertised in `etv` and `ovrservice_version`. The headset picks its
+/// pairing request from it: with `0.1.0` it sends an older `PairingReq` (version 1, no attempt
+/// id) that the session does not answer; with `1.0.0` it sends version 3, as verified on one
+/// Quest 3 (December 2026 firmware).
+pub const DISCO_PROTOCOL_VERSION: &str = "1.0.0";
+
 pub fn disco_service(port: u16, uuid: &str, display_name: &str, version: &str) -> Option<Service> {
     Some(Service {
         name: SERVICE_DISCO,

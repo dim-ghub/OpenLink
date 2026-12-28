@@ -84,6 +84,12 @@ pub enum Event {
     UnknownCall {
         method: u32,
     },
+    /// A state- or pairing-topic message the session does not answer.
+    UnknownControl {
+        topic: u32,
+        version: u32,
+        ty: u32,
+    },
 }
 
 /// Field of view used until the invite gives the headset's own (one Quest 3's lens angles).
@@ -382,7 +388,14 @@ impl DiscoSession {
                 self.events.push(Event::PairingConcluded(result));
                 None
             }
-            ControlRequest::Other { .. } => None,
+            ControlRequest::Other { version, ty } => {
+                self.events.push(Event::UnknownControl {
+                    topic: m.topic,
+                    version,
+                    ty,
+                });
+                None
+            }
         };
         body.map(|body| {
             vec![Message {
@@ -536,6 +549,22 @@ mod tests {
         c.accept_pairing = false;
         let mut s = DiscoSession::new(c);
         assert!(s.receive(&wire, 0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn unanswered_pairing_message_is_reported() {
+        // The older version-1 PairingReq is not answered, but it must not pass silently.
+        let mut s = DiscoSession::new(cfg());
+        let wire = control(PAIRING_TOPIC, 1, 0x10, 40).encode();
+        assert!(s.receive(&wire, 0).unwrap().is_empty());
+        assert_eq!(
+            s.take_events(),
+            vec![Event::UnknownControl {
+                topic: PAIRING_TOPIC,
+                version: 1,
+                ty: 0x10
+            }]
+        );
     }
 
     #[test]
