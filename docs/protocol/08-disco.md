@@ -280,6 +280,22 @@ The headset decodes this mesh and logs its vertex and index counts. **[V]** On t
 tested, changing the mesh's texture coordinates had no visible effect, so a flat picture does not
 need one. **[V]**
 
+## Audio: `::xrs::XrsAudio` (version 2)
+
+The audio stream channel (`AudioChannel`, 4096-byte buffers, 16 of them) carries one `XrsAudio`
+struct per block: `buffer` (varint length, then the sample bytes), `bufferSize` (`u64`, the same
+length) and `timestampSteadyClockNanosecondsSinceEpoch` (`u64`).
+
+- **Microphone (headset to PC).** 100 blocks a second of 960 bytes: 10 ms of 48 kHz mono
+  signed 16-bit samples. Measured over 8 s on one Quest 3 by both clocks. **[V]**
+- **Playback (PC to headset).** Blocks of 48 kHz stereo 16-bit samples in the same struct were
+  sent 100 times a second. The headset's player (OpenSL ES, "pcm float16" encoding in its log)
+  showed no sign of them. This looks like the same problem as haptics: data the PC sends on a
+  channel with a buffer pool goes unused, while the mesh channel (no pool) works. **[I]**
+- `AudioControlChannel` carries `XrsAudioControl` (`type`, `sourceType`, then a variant of
+  `XrsAudioControlConnectivity { isMicConnected }` and `XrsAudioControlVolume
+  { isHeadphonesMute, headphonesVolume, isMicMute, micVolume }`). Not used yet.
+
 ## Haptics: `::xrs::XrsHapticData` (version 2) — not working yet
 
 The headset sets up a `HapticChannel` stream (256-byte buffers, 16 of them) and runs a haptic

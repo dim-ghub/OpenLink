@@ -45,8 +45,9 @@ install on the headset. Games run in SteamVR on your Linux PC.
 | Video (test pattern from the server) | Works: about 65 frames a second at 72 Hz |
 | Games in SteamVR | Works (`--steamvr`): SteamVR Home and games at 72 Hz |
 | Passthrough | Not yet |
-| Haptics | Not yet |
-| Headset audio and microphone | Not yet |
+| Haptics | Not yet: commands are sent, but the headset does not act on them |
+| Microphone | Works with `--microphone`: the headset microphone becomes the PC input device "OpenLink-microphone" (PipeWire). Checked on one Quest 3 by recording it, not yet with a voice call |
+| Headset audio (PC sound in the headset) | Not yet |
 | Start with Steam | Plugin updated for the new pairing; untested |
 
 Tested with a Quest 3 and an AMD GPU. Other Quest models, GPUs and distributions are untested. Reports
@@ -140,6 +141,7 @@ Common options for `pair` and `run`:
 | `--show-input` | Print controller buttons and touches as they change |
 | `--steamvr` | Stream SteamVR instead of the test pattern |
 | `--launch-steamvr` | With `--steamvr`: start SteamVR when a headset connects |
+| `--microphone` | Offer the headset microphone to PC applications (needs `pactl` and `pw-cat`) |
 
 `openlink help run` lists every option.
 

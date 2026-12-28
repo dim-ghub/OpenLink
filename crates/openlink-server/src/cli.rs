@@ -62,6 +62,10 @@ pub struct StreamArgs {
     /// Vibrate the controllers in turn every 3 seconds, to check vibration without SteamVR.
     #[arg(long)]
     pub test_haptics: bool,
+    /// Offer the headset's microphone to PC applications as "OpenLink-microphone" (needs
+    /// `pactl` and `pw-cat`, as PipeWire provides).
+    #[arg(long)]
+    pub microphone: bool,
     /// ffmpeg HEVC encoder for the test pattern: `hevc_vaapi` (GPU) or `libx265` (software).
     #[arg(long, default_value = "hevc_vaapi")]
     pub codec: String,
@@ -113,6 +117,7 @@ impl StreamArgs {
             steamvr: self.steamvr,
             launch_steamvr: self.launch_steamvr,
             test_haptics: self.test_haptics,
+            microphone: self.microphone,
         }
     }
 }

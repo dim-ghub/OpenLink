@@ -14,7 +14,7 @@ it, so the older Air Link session was removed.
 | SteamVR driver on Disco | Works on one Quest 3 (`--steamvr`, `driver_feed.rs`): SteamVR Home and games at 72 Hz, controllers, the dashboard on the right Meta button. Picture quality and controller prediction are not tuned |
 | Controller poses | Decoded from the tracking channel (`reflect::parse_tracking`): entry 0 is left, 1 right, 2 always empty |
 | Passthrough | Not built. Setting `envBlendMode` in the frame data alone did not show the room (below) |
-| Audio | Not built for Disco |
+| Audio | Microphone to the PC works (`--microphone`, `virtual_mic.rs`: a PipeWire null sink fed by `pw-cat`, exposed through a remapped source). PC sound to the headset is not built: blocks sent on the audio channel are not played, like haptics (`08-disco.md`) |
 | Haptics | Commands are built and sent (`disco_haptics.rs`, `--test-haptics`), but the headset does not act on them yet (`08-disco.md`, Haptics) |
 | Hand tracking | The hands and skeleton channels sent nothing in the one recorded session |
 | Pairing code on the PC | The headset shows a code the PC cannot compute yet (`08-disco.md`, step 4); pairing is confirmed on the headset only |

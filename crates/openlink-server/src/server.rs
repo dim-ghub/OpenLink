@@ -69,6 +69,8 @@ pub struct Options {
     pub launch_steamvr: bool,
     /// Vibrate the controllers in turn every few seconds (to check haptics without SteamVR).
     pub test_haptics: bool,
+    /// Offer the headset's microphone as a PC input device ([`crate::virtual_mic`]).
+    pub microphone: bool,
 }
 
 /// Vibration commands: SteamVR's (each with a duration) and the test pulses. A simple
@@ -570,6 +572,24 @@ pub fn serve(
             }
             None => None,
         };
+        let mut mic = if opts.microphone {
+            match crate::virtual_mic::VirtualMic::start() {
+                Ok(m) => {
+                    notify(Notice::Line(
+                        "The headset microphone is available as \"OpenLink-microphone\".".into(),
+                    ));
+                    Some(m)
+                }
+                Err(e) => {
+                    notify(Notice::Line(format!(
+                        "No headset microphone on the PC: {e}"
+                    )));
+                    None
+                }
+            }
+        } else {
+            None
+        };
         let clock = Instant::now();
         while !controls.stop.load(Ordering::Relaxed) {
             match listener.accept() {
@@ -601,6 +621,7 @@ pub fn serve(
                         recorder.as_mut(),
                         opts.show_input,
                         opts.test_haptics,
+                        mic.as_mut(),
                         &mut pictures,
                         notify,
                     );
@@ -643,6 +664,7 @@ pub fn serve_connection(
     mut recorder: Option<&mut Recorder>,
     show_input: bool,
     test_haptics: bool,
+    mut mic: Option<&mut crate::virtual_mic::VirtualMic>,
     sent: &mut u64,
     notify: &mut dyn FnMut(Notice),
 ) -> Result<(), String> {
@@ -696,6 +718,12 @@ pub fn serve_connection(
                 Source::Driver(feed) => feed.take_haptics(),
                 _ => Vec::new(),
             };
+            let blocks = session.take_microphone();
+            if let Some(m) = mic.as_deref_mut() {
+                for b in blocks {
+                    m.write(b);
+                }
+            }
             for (hand, amplitude, frequency) in haptics.due(wanted, Instant::now()) {
                 if let Some(m) = session.haptic(hand, amplitude, frequency, now_ns()) {
                     tracing::debug!(?hand, amplitude, "vibration");

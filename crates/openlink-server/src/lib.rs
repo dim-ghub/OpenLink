@@ -18,6 +18,7 @@ pub mod mdns_io;
 pub mod server;
 pub mod service;
 pub mod steamvr_launch;
+pub mod virtual_mic;
 
 use std::process::ExitCode;
 

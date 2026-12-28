@@ -148,9 +148,15 @@ pub struct DiscoSession {
     /// The headset's clock minus ours (ns): from the best recent clock-sync round trip, or
     /// before the first one completes, from the newest request alone.
     headset_offset_ns: Option<i64>,
+    /// Microphone blocks not yet taken (at most [`MAX_MICROPHONE_BLOCKS`]).
+    microphone: Vec<Vec<u8>>,
     /// Recent complete clock-sync round trips: `(round trip, offset)` in ns, oldest first.
     clock_samples: std::collections::VecDeque<(i64, i64)>,
 }
+
+/// Microphone blocks kept between two calls to `take_microphone` (half a second); older ones
+/// are dropped.
+const MAX_MICROPHONE_BLOCKS: usize = 50;
 
 /// Clock-sync round trips kept; the one with the shortest round trip gives the offset.
 const CLOCK_SAMPLES: usize = 16;
@@ -177,6 +183,7 @@ impl DiscoSession {
             pairing_answered: false,
             headset_offset_ns: None,
             clock_samples: std::collections::VecDeque::new(),
+            microphone: Vec::new(),
         }
     }
 
@@ -226,7 +233,12 @@ impl DiscoSession {
         self.input
     }
 
-    /// Whether the headset is ready for pictures.
+    /// The microphone blocks received since the last call, oldest first: 48 kHz mono signed
+    /// 16-bit samples, 10 ms each.
+    pub fn take_microphone(&mut self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut self.microphone)
+    }
+
     /// A vibration command for one controller (amplitude 0 stops it), on the haptics channel.
     /// `None` until the headset has set that channel up.
     pub fn haptic(
@@ -249,6 +261,7 @@ impl DiscoSession {
         )
     }
 
+    /// Whether the headset is ready for pictures.
     pub fn picture_ready(&self, now_ns: u64) -> bool {
         self.picture_topic.is_some()
             && (self
@@ -362,6 +375,17 @@ impl DiscoSession {
                         self.recorded.push((name.clone(), b.clone()));
                     }
                 }
+            }
+            if Some(m.topic) == self.channel_topic("AudioChannel") {
+                if let Some(a) = disco_video::channel_body(b)
+                    .and_then(|p| openlink_proto::disco_audio::parse_audio(p).ok())
+                {
+                    if self.microphone.len() == MAX_MICROPHONE_BLOCKS {
+                        self.microphone.remove(0);
+                    }
+                    self.microphone.push(a.samples.to_vec());
+                }
+                return Vec::new();
             }
             if Some(m.topic) == self.channel_topic("TrackingChannel") {
                 if let Some(t) =
@@ -805,6 +829,25 @@ mod tests {
         req.body[8..16].copy_from_slice(&1u64.to_le_bytes());
         s.receive(&req.encode(), 30_000_000).unwrap();
         assert_eq!(s.headset_time_ns(1_000), 1_000 + ahead);
+    }
+
+    #[test]
+    fn queues_microphone_blocks() {
+        let mut s = DiscoSession::new(cfg());
+        let wire = [setup("MeshChannel").encode(), setup("AudioChannel").encode()].concat();
+        s.receive(&wire, 0).unwrap();
+        let block = openlink_proto::disco_audio::audio_message(&[1, 0, 2, 0], 5);
+        for _ in 0..MAX_MICROPHONE_BLOCKS + 3 {
+            let m = Message {
+                topic: FIRST_CHANNEL_TOPIC + 1,
+                body: disco_video::channel_payload(&block),
+            };
+            assert!(s.receive(&m.encode(), 0).unwrap().is_empty());
+        }
+        let got = s.take_microphone();
+        assert_eq!(got.len(), MAX_MICROPHONE_BLOCKS, "oldest dropped");
+        assert_eq!(got[0], vec![1, 0, 2, 0]);
+        assert!(s.take_microphone().is_empty());
     }
 
     #[test]
