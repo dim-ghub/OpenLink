@@ -36,213 +36,100 @@ impl LogLevel {
     }
 }
 
-impl SessionArgs {
-    /// The options a front end starts from: the SteamVR driver link, headset audio with the
-    /// microphone, the headset's floor, and the stream settings left to the caller.
-    pub fn for_app() -> Self {
-        Self {
-            address: None,
-            port: 0,
-            launch_port: 52161,
-            test_image: None,
-            test_pattern: false,
-            ffmpeg: None,
-            codec: "hevc_vaapi".into(),
-            bitrate_mbps: 20,
-            fps: 30,
-            refresh_hz: 90,
-            video_mbps: None,
-            eye_size: None,
-            sharp_centre: None,
-            driver_link: true,
-            audio: false,
-            no_mic: false,
-            keep_default_devices: false,
-            floor: true,
-            test_tone: false,
-            show_tracking: false,
-        }
-    }
-}
-
-/// Options shared by `pair` and `run`.
+/// Options shared by `pair`, `run` and `service`.
 #[derive(Debug, Clone, clap::Args, PartialEq, Eq)]
-pub struct SessionArgs {
+pub struct StreamArgs {
     /// This PC's IPv4 address on the headset's network (default: the address of the interface
     /// this PC uses to reach the local network).
     #[arg(long)]
     pub address: Option<std::net::Ipv4Addr>,
-    /// Port to listen on (default: a free port chosen by the OS, advertised to the headset).
+    /// TCP port to listen on (default: a free port chosen by the OS, advertised to the headset).
     #[arg(long, default_value_t = 0)]
     pub port: u16,
-    /// Port for the launch connection the headset opens after pairing.
-    #[arg(long, default_value_t = 52161)]
-    pub launch_port: u16,
-    /// After launch, show this HEVC still image (Annex B `.hevc`, 1920x1088, with parameter sets
-    /// and an IDR picture) on the headset. Diagnostic.
-    #[arg(long, conflicts_with = "test_pattern")]
-    pub test_image: Option<std::path::PathBuf>,
-    /// After launch, stream a moving test pattern encoded live by ffmpeg. Diagnostic.
+    /// Play this HEVC file in a loop instead of the live test pattern (Annex B, side by side,
+    /// bottom-up, no B-frames, at --width by --height).
     #[arg(long)]
-    pub test_pattern: bool,
-    /// Path to ffmpeg for `--test-pattern`.
-    #[arg(long, env = "OPENLINK_FFMPEG")]
-    pub ffmpeg: Option<std::path::PathBuf>,
-    /// ffmpeg HEVC encoder for `--test-pattern`: hevc_vaapi, or libx265 for software encoding.
+    pub video: Option<std::path::PathBuf>,
+    /// ffmpeg HEVC encoder for the test pattern: `hevc_vaapi` (GPU) or `libx265` (software).
     #[arg(long, default_value = "hevc_vaapi")]
     pub codec: String,
-    /// Video bit rate in Mb/s for `--test-pattern`.
-    #[arg(long, default_value_t = 20)]
+    /// Test pattern bit rate in Mb/s.
+    #[arg(long, default_value_t = 40)]
     pub bitrate_mbps: u32,
-    /// Frames per second for `--test-pattern`.
-    #[arg(long, default_value_t = 30)]
-    pub fps: u32,
-    /// Display refresh rate: 72, 80, 90 or 120. Announced to the headset and, with
-    /// --driver-link, used by the SteamVR driver.
+    /// The ffmpeg program for the test pattern.
+    #[arg(long, env = "OPENLINK_FFMPEG")]
+    pub ffmpeg: Option<std::path::PathBuf>,
+    /// Display refresh rate offered to the headset: 72, 80, 90 or 120.
     #[arg(long, default_value_t = 72, value_parser = clap::value_parser!(u32).range(72..=120))]
     pub refresh_hz: u32,
-    /// With --driver-link: video bit rate in Mb/s. One picture must fit a 255 kB frame, so the
-    /// most that is used is about 123 at 72 Hz, 154 at 90 Hz and 205 at 120 Hz.
-    #[arg(long, requires = "driver_link", value_parser = clap::value_parser!(u32).range(10..=500))]
-    pub video_mbps: Option<u32>,
-    /// With --driver-link: render and stream size for one eye, as WIDTHxHEIGHT (for example
-    /// 2064x2208). Each side 640 to 4096; larger pictures take the GPU longer to encode.
-    #[arg(long, requires = "driver_link", value_parser = parse_eye_size)]
-    pub eye_size: Option<(u32, u32)>,
-    /// With --driver-link: give the picture's centre more pixels than its edges, by this many
-    /// percent (1 to 100; a flat projection gives the edges the most). The driver resamples and
-    /// the headset's mesh undoes it. A negative value reverses the mesh only, to test which way
-    /// the headset reads it. Costs the game up to 35% more render pixels per side. Experimental.
-    #[arg(long, requires = "driver_link", value_parser = clap::value_parser!(i32).range(-100..=100), allow_negative_numbers = true)]
-    pub sharp_centre: Option<i32>,
-    /// Take pictures from the SteamVR driver over the local link instead of a test source.
-    #[arg(long, conflicts_with_all = ["test_image", "test_pattern"])]
-    pub driver_link: bool,
-    /// Headset audio and microphone, as PC audio devices that exist while the headset is
-    /// connected (created through pactl).
-    #[arg(long, conflicts_with = "test_tone")]
-    pub audio: bool,
-    /// With --audio: leave the microphone off.
-    #[arg(long, requires = "audio")]
-    pub no_mic: bool,
-    /// With --audio: do not make the headset's devices the default ones; pick them yourself.
-    #[arg(long, requires = "audio")]
-    pub keep_default_devices: bool,
-    /// Ask the headset where its floor is (its play-area boundary) and give that height to the
-    /// SteamVR driver. If the headset does not answer, the fixed floor offset is kept.
-    #[arg(long, requires = "driver_link")]
-    pub floor: bool,
-    /// After launch, play a quiet 440 Hz test tone on the headset. Diagnostic.
+    /// Picture width (both eyes side by side).
+    #[arg(long, default_value_t = 3840)]
+    pub width: u32,
+    /// Picture height.
+    #[arg(long, default_value_t = 1920)]
+    pub height: u32,
+    /// Write the headset's tracking and input messages to this file (to work out their
+    /// layout). It holds headset tracking data: keep it private.
     #[arg(long)]
-    pub test_tone: bool,
-    /// Print head pose, controller button changes (raw bits) and the microphone level while
-    /// streaming.
+    pub record: Option<std::path::PathBuf>,
+    /// Print controller buttons and touches when they change.
     #[arg(long)]
-    pub show_tracking: bool,
+    pub show_input: bool,
+}
+
+impl StreamArgs {
+    pub fn to_options(&self) -> crate::server::Options {
+        crate::server::Options {
+            address: self.address,
+            port: self.port,
+            video: self.video.clone(),
+            pattern: crate::server::PatternSettings {
+                ffmpeg: self
+                    .ffmpeg
+                    .clone()
+                    .unwrap_or_else(crate::disco_encoder::default_ffmpeg),
+                codec: self.codec.clone(),
+                bitrate_mbps: self.bitrate_mbps,
+            },
+            refresh_hz: self.refresh_hz,
+            width: self.width,
+            height: self.height,
+            record: self.record.clone(),
+            show_input: self.show_input,
+        }
+    }
 }
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {
-    /// List headsets seen on the local network (not available: headsets do not advertise).
-    Devices,
-    /// Pair with a headset, confirming the on-screen code.
+    /// Let a new headset pair with this PC, then stream to it. In the headset, open Quest Link,
+    /// select OpenLink and confirm the code shown there. Afterwards `openlink run` is enough.
     Pair {
         #[command(flatten)]
-        session: SessionArgs,
+        stream: StreamArgs,
     },
-    /// Show the paired headset and the current connection stage.
-    Status,
-    /// Forget the paired headset and delete its stored credentials.
-    Forget,
-    /// Wait for the paired headset, confirm it on this PC automatically, and serve its session.
-    /// Repeats with bounded backoff until interrupted. Requires `openlink pair` first.
+    /// Wait for a paired headset and stream to it, serving it again each time it reconnects,
+    /// until interrupted.
     Run {
         #[command(flatten)]
-        session: SessionArgs,
+        stream: StreamArgs,
     },
-    /// Run in the background for a front end such as the Steam (Millennium) plugin: serve the
-    /// paired headset with the SteamVR driver link, restarting as needed, and pair a new headset
-    /// when asked. Controlled with `openlink ctl`. Linux and other Unix systems.
+    /// Run in the background for a front end such as the Steam (Millennium) plugin: serve paired
+    /// headsets, restarting as needed, and let a new headset pair when asked. Controlled with
+    /// `openlink ctl`.
     Service {
         #[command(flatten)]
-        session: SessionArgs,
+        stream: StreamArgs,
     },
     /// Send a request to the running `openlink service` and print its answer as one JSON line:
-    /// status, pair, confirm, reject, cancel or stop.
+    /// status, pair, cancel or stop.
     Ctl {
-        /// status, pair, confirm, reject, cancel or stop
+        /// status, pair, cancel or stop
         request: String,
     },
-    /// Serve a headset on December 2026 firmware (the Disco protocol) and show it a live test
-    /// pattern encoded by ffmpeg, or an HEVC file in a loop (diagnostic). A file must be side by
-    /// side, bottom-up, without B-frames, at `--width` by `--height`.
-    Disco {
-        /// This PC's IPv4 address on the headset's network (default: the one the OS routes from).
-        #[arg(long)]
-        address: Option<std::net::Ipv4Addr>,
-        /// TCP port to listen on (0 picks a free one; it is advertised).
-        #[arg(long, default_value_t = 0)]
-        port: u16,
-        /// Annex B HEVC file to play instead of the live test pattern.
-        #[arg(long)]
-        video: Option<std::path::PathBuf>,
-        /// ffmpeg HEVC encoder for the test pattern: `hevc_vaapi` (GPU) or `libx265`.
-        #[arg(long, default_value = "hevc_vaapi")]
-        codec: String,
-        #[arg(long, default_value_t = 40)]
-        bitrate_mbps: u32,
-        /// The ffmpeg program (default: `OPENLINK_FFMPEG`, else `ffmpeg` on PATH).
-        #[arg(long)]
-        ffmpeg: Option<std::path::PathBuf>,
-        /// Let a new headset pair (the code is then confirmed on the headset). A headset that is
-        /// already paired reconnects without it.
-        #[arg(long)]
-        accept_pairing: bool,
-        #[arg(long, default_value_t = 72)]
-        refresh_hz: u32,
-        #[arg(long, default_value_t = 3840)]
-        width: u32,
-        #[arg(long, default_value_t = 1920)]
-        height: u32,
-        /// Write the headset's tracking and input messages to this file (to work out their
-        /// layout). It holds headset tracking data: keep it private.
-        #[arg(long)]
-        record: Option<std::path::PathBuf>,
-        /// Print controller buttons and touches when they change.
-        #[arg(long)]
-        show_input: bool,
-    },
-    /// Advertise this PC to headsets over mDNS until interrupted (diagnostic).
-    /// Only advertises: nothing accepts connections, so a headset that selects it will fail.
-    Advertise {
-        /// This PC's IPv4 address on the headset's network.
-        #[arg(long)]
-        address: std::net::Ipv4Addr,
-        /// Port for the v2 service (the one this server will listen on).
-        #[arg(long)]
-        port: u16,
-        /// Optional port for the legacy service.
-        #[arg(long)]
-        legacy_port: Option<u16>,
-    },
-    /// Developer tool: describe the transport frames in a hex string.
-    /// Prints sizes and header fields only, never payload bytes.
-    InspectFrames {
-        /// Hex bytes; whitespace is ignored.
-        hex: String,
-    },
-}
-
-fn parse_eye_size(text: &str) -> Result<(u32, u32), String> {
-    let wrong =
-        || "expected WIDTHxHEIGHT with each side from 640 to 4096, e.g. 2064x2208".to_owned();
-    let (w, h) = text.split_once(['x', 'X']).ok_or_else(wrong)?;
-    let (w, h): (u32, u32) = (
-        w.parse().map_err(|_| wrong())?,
-        h.parse().map_err(|_| wrong())?,
-    );
-    if !(640..=4096).contains(&w) || !(640..=4096).contains(&h) {
-        return Err(wrong());
-    }
-    Ok((w, h))
+    /// Show whether this PC has an identity that headsets can pair with.
+    Status,
+    /// Delete this PC's identity. Every headset paired with it must pair again (remove OpenLink
+    /// from the headset's list of computers first).
+    Forget,
 }

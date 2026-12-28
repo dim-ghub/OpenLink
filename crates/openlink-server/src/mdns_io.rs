@@ -105,7 +105,10 @@ pub fn serve(
                     }
                     // Lengths and counts only: the packet may name other devices' hosts.
                     None => {
-                        tracing::debug!(len = n, "mDNS packet not answered (not an Air Link query)")
+                        tracing::debug!(
+                            len = n,
+                            "mDNS packet not answered (not a query for this service)"
+                        )
                     }
                 }
             }
@@ -121,7 +124,7 @@ pub fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::discovery::{Advertisement, SERVICE_V2};
+    use crate::discovery::{Advertisement, SERVICE_DISCO, disco_service};
     use openlink_proto::mdns::{CLASS_IN, Message, Question, TYPE_PTR};
     use std::collections::VecDeque;
 
@@ -153,17 +156,24 @@ mod tests {
     }
 
     fn responder() -> Responder {
-        Responder::new(Advertisement::new(
-            Ipv4Addr::new(192, 0, 2, 10),
-            51359,
-            None,
-        ))
+        Responder::new(Advertisement {
+            address: Ipv4Addr::new(192, 0, 2, 10),
+            services: vec![
+                disco_service(
+                    51359,
+                    "00000000-0000-4000-8000-000000000001",
+                    "OpenLink",
+                    "1.0.0",
+                )
+                .unwrap(),
+            ],
+        })
     }
 
     fn query() -> Vec<u8> {
         Message {
             questions: vec![Question {
-                name: SERVICE_V2.into(),
+                name: SERVICE_DISCO.into(),
                 qtype: TYPE_PTR,
                 qclass: CLASS_IN,
             }],

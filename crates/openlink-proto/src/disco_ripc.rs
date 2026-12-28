@@ -1,6 +1,6 @@
 //! RUNTIMEIPC carried on Disco commlib topics 0 and 1.
 //!
-//! Layouts: `docs/protocol/08-disco.md` (Session, steps 5 to 7) and `07-runtimeipc.md`.
+//! Layouts: `docs/protocol/08-disco.md` (Session, steps 5 to 7).
 //! Verification: these replies and events were accepted by one Quest 3 (December 2026 firmware)
 //! from a scratch test server; tests use hand-built values.
 //!
@@ -10,7 +10,85 @@
 
 use crate::error::ProtoError;
 use crate::reflect::{V0Struct, djb2};
-use crate::ripc::{Capabilities, MARKER};
+
+/// Marker word in the raw header of every capability handshake, both directions.
+pub const MARKER: u32 = 0xff75_3234;
+
+/// The identity block both sides exchange: supported capability ids and an endpoint identity.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Capabilities {
+    pub ids: Vec<u32>,
+    pub system_id: u64,
+    pub process_id: u32,
+    pub transport_name: Vec<u8>,
+}
+
+// The system id identifies this installation's session to the peer: keep it out of logs.
+impl std::fmt::Debug for Capabilities {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Capabilities")
+            .field("ids", &self.ids)
+            .field("transport_name_len", &self.transport_name.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Capabilities {
+    /// The confirmation carries only ids; the endpoint identity stays empty.
+    pub fn ids_only(ids: Vec<u32>) -> Self {
+        Self {
+            ids,
+            system_id: 0,
+            process_id: 0,
+            transport_name: Vec::new(),
+        }
+    }
+
+    pub fn identity(&self) -> (u64, u32, &[u8]) {
+        (self.system_id, self.process_id, &self.transport_name)
+    }
+
+    /// Serialise: a doubled one-byte length, the id count and ids, system and process id, and a
+    /// length-prefixed name. `None` if a list is too long for its one-byte length.
+    pub fn encode(&self) -> Option<Vec<u8>> {
+        let mut fields = vec![u8::try_from(self.ids.len()).ok()?];
+        for id in &self.ids {
+            fields.extend_from_slice(&id.to_le_bytes());
+        }
+        fields.extend_from_slice(&self.system_id.to_le_bytes());
+        fields.extend_from_slice(&self.process_id.to_le_bytes());
+        fields.push(u8::try_from(self.transport_name.len()).ok()?);
+        fields.extend_from_slice(&self.transport_name);
+        let doubled = u8::try_from(fields.len() * 2).ok()?;
+        let mut out = vec![doubled];
+        out.extend(fields);
+        Some(out)
+    }
+
+    pub fn decode(body: &[u8]) -> Option<Self> {
+        if body.len() < 15 || usize::from(body[0]) != 2 * (body.len() - 1) {
+            return None;
+        }
+        let count = usize::from(body[1]);
+        let identity = 2 + count * 4;
+        let name_at = identity + 12;
+        if name_at >= body.len() || body.len() != name_at + 1 + usize::from(body[name_at]) {
+            return None;
+        }
+        let ids = body[2..identity]
+            .chunks_exact(4)
+            .map(|c| u32::from_le_bytes(c.try_into().expect("4 bytes")))
+            .collect();
+        Some(Self {
+            ids,
+            system_id: u64::from_le_bytes(body[identity..identity + 8].try_into().expect("8")),
+            process_id: u32::from_le_bytes(
+                body[identity + 8..identity + 12].try_into().expect("4"),
+            ),
+            transport_name: body[name_at + 1..].to_vec(),
+        })
+    }
+}
 
 /// Size of the prefix before the raw header.
 pub const PREFIX: usize = 18;

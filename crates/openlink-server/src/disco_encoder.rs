@@ -2,7 +2,7 @@
 //! bottom-up and encoded to HEVC in real time by an external `ffmpeg`.
 //!
 //! Keyframes only, so the newest picture can always be sent on its own and older ones dropped.
-//! Packet sizes come from `framecrc` on stderr, as in `encoder.rs`. The command line is unit
+//! Packet sizes come from `framecrc` on stderr. The command line is unit
 //! tested. Hardware: with `hevc_vaapi` on one AMD RDNA2 GPU, 3840x1920 at 72 Hz and 40 Mb/s
 //! encoded at about 113 pictures a second (largest picture 224 kB), and the stream was shown on
 //! one Quest 3 (1088 pictures received, no queue drops). Other GPUs and `libx265` are untested.
@@ -13,7 +13,33 @@ use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::encoder::{framecrc_size, vaapi_device};
+/// Largest packet accepted from ffmpeg.
+const MAX_PACKET: usize = 16 * 1024 * 1024;
+
+/// The packet size from one `framecrc` line (`stream, dts, pts, duration, size, crc`).
+pub fn framecrc_size(line: &str) -> Option<usize> {
+    if line.starts_with('#') {
+        return None;
+    }
+    let parts: Vec<&str> = line.split(',').map(str::trim).collect();
+    if parts.len() < 6 || parts[0] != "0" {
+        return None;
+    }
+    parts[4]
+        .parse()
+        .ok()
+        .filter(|n| (1..=MAX_PACKET).contains(n))
+}
+
+/// The DRM render node VA-API encoders use: `OPENLINK_VAAPI_DEVICE`, else the first one.
+pub(crate) fn vaapi_device() -> String {
+    std::env::var("OPENLINK_VAAPI_DEVICE").unwrap_or_else(|_| "/dev/dri/renderD128".into())
+}
+
+/// Where to look for ffmpeg when `--ffmpeg` is not given.
+pub fn default_ffmpeg() -> PathBuf {
+    std::env::var_os("OPENLINK_FFMPEG").map_or_else(|| PathBuf::from("ffmpeg"), PathBuf::from)
+}
 
 #[derive(Debug, Clone)]
 pub struct PatternConfig {
@@ -198,6 +224,19 @@ impl Drop for PatternEncoder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn framecrc_lines_give_packet_sizes_and_junk_gives_none() {
+        assert_eq!(
+            framecrc_size("0,          0,          0,        1,    12345, 0xdeadbeef"),
+            Some(12345)
+        );
+        assert_eq!(framecrc_size("#tb 0: 1/30"), None);
+        assert_eq!(framecrc_size("1, 0, 0, 1, 10, 0x0"), None, "other stream");
+        assert_eq!(framecrc_size("0, 0, 0, 1, 0, 0x0"), None, "empty packet");
+        assert_eq!(framecrc_size("0, 0, 0, 1, 99999999999, 0x0"), None);
+        assert_eq!(framecrc_size(""), None);
+    }
 
     fn cfg(codec: &str) -> PatternConfig {
         PatternConfig {

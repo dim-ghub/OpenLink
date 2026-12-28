@@ -1,10 +1,14 @@
 # Driver link: the local interface between the server and the SteamVR driver
 
 A private loopback protocol between the `openlink` server and the SteamVR driver, unrelated to the
-headset's wire format. The Rust codec is `openlink-proto::driver_link`, the server side is
-`driver_link_io.rs` and `driver_feed.rs` (enabled with `openlink pair|run --driver-link`), and the
-C++ side is `driver/src/link/`. Both codecs are tested against the golden vectors below, and the
-C++ client is tested against the Rust listener.
+headset's wire format. The Rust codec is `openlink-proto::driver_link`, the server's listener is
+`driver_link_io.rs`, and the C++ side is `driver/src/link/`. Both codecs are tested against the
+golden vectors below, and the C++ client is tested against the Rust listener.
+
+**Status:** the server does not connect this link to a headset yet. The feed that did (for the
+older Air Link session) was removed with that protocol; the server-side behaviour described below
+(tracking snapshots, `Bye` handling, latency summaries, the stream settings in the link file) is
+what a Disco feed has to provide again.
 
 ## Division of work
 
@@ -119,10 +123,8 @@ sends `Status` on every change. `KeyframeRequest` asks the driver to emit a keyf
 ## Ending a session
 
 - **SteamVR exits** (for example Exit VR in the dashboard's power menu): the driver sends `Bye`
-  before it closes the connection. The server then ends the headset session with the headset
-  protocol's own `Bye` (`docs/protocol/04-control-messages.md` §5.6) on the launch connection, so
-  the headset leaves the stream instead of waiting for pictures, and waits for the headset to
-  connect again. A connection that drops without `Bye` (a crashed driver) does not end the session.
+  before it closes the connection. The server then ends the headset session, so the headset
+  leaves the stream instead of waiting for pictures, and waits for the headset to connect again. A connection that drops without `Bye` (a crashed driver) does not end the session.
 - **The headset ends the session** (its own Disconnect button, or it closes the connection): the
   server sends `Status` 4 (ended). A timeout or network error is `Status` 3 (disconnected)
   instead. On `Status` 4, after a session it saw start, the driver asks SteamVR to quit
@@ -174,4 +176,4 @@ The head pose echoed with a picture is the one SteamVR rendered it with, as pass
 submitted layer. The driver matches it to the headset tracking sample it came from (`RenderMatch`
 in `driver/src/device/pose_math.h`), so the headset reprojects with a pose in its own clock.
 
-Stream settings ride in the link file: `openlink pair|run --driver-link` writes `fps=` (from `--refresh-hz`) and, when given, `bitrate_mbps=` (`--video-mbps`), `eye_width=` and `eye_height=` (`--eye-size WxH`); the driver reads them when SteamVR starts and they win over its SteamVR settings.
+Stream settings ride in the link file: the server writes `fps=` and, when set, `bitrate_mbps=`, `eye_width=` and `eye_height=`; the driver reads them when SteamVR starts and they win over its SteamVR settings.

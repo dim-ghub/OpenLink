@@ -1,7 +1,7 @@
 -- OpenLink for Millennium: starts `openlink service` when Steam starts and stops it when Steam closes,
--- and relays the panel's requests (pair, confirm, ...) to it through `openlink ctl`.
+-- and relays the panel's requests (status, pair, cancel, stop) to it through `openlink ctl`.
 --
--- The pairing code only passes through here on its way to the panel: it is never logged.
+-- Pairing is confirmed on the headset; no code passes through here.
 
 local logger     = require("logger")
 local millennium = require("millennium")

@@ -9,7 +9,6 @@ local M = {}
 local defaults = {
     start_with_steam = true,
     refresh_hz = 72,     -- 72, 80, 90 or 120
-    video_mbps = 0,      -- 0: the driver's default
     binary = "",         -- empty: search (see M.binary)
 }
 
@@ -114,7 +113,7 @@ function M.running()
 end
 
 -- Starts the service in the background (its own session, so it outlives this call). Output goes
--- nowhere: the service never prints the pairing code, but nothing it prints is kept either.
+-- nowhere: nothing it prints is kept.
 function M.start()
     local bin = M.binary()
     if not bin then
@@ -124,10 +123,6 @@ function M.start()
         return true, "already running"
     end
     local args = " service --refresh-hz " .. tostring(math.floor(tonumber(M.setting("refresh_hz")) or 72))
-    local mbps = math.floor(tonumber(M.setting("video_mbps")) or 0)
-    if mbps > 0 then
-        args = args .. " --video-mbps " .. tostring(mbps)
-    end
     utils.exec("setsid -f " .. q(bin) .. args .. " </dev/null >/dev/null 2>&1")
     for _ = 1, 20 do
         utils.sleep(100)

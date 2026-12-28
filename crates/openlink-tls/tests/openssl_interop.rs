@@ -1,8 +1,6 @@
 //! Interop with a real third-party TLS client: `openssl s_client` speaking the
 //! same suite the headset uses. Skipped (with a message) when `openssl` is not
 //! installed. Test keys are generated fresh into a temp directory and deleted.
-//! The split-socket routing is not exercised here: the sans-IO machine only
-//! sees "bytes in from the client / bytes out to the client".
 
 use std::io::{Read, Write};
 use std::net::TcpListener;
