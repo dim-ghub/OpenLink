@@ -39,10 +39,12 @@ install on the headset. Games run in SteamVR on your Linux PC.
 | Pairing (confirmed on the headset) | Works |
 | Reconnecting a paired headset | Works |
 | Head tracking | Works |
-| Controller buttons, sticks and triggers | Decoded and passed to SteamVR (`--steamvr`); untested in SteamVR |
-| Controller tracking | Decoded and passed to SteamVR (`--steamvr`); untested in SteamVR |
+| Controller buttons, sticks and triggers | Works in SteamVR games. The right Meta button opens the SteamVR dashboard; the left menu button goes to the game |
+| Controller tracking | Works. The controller model sits where Valve's Steam Link puts it (measured on one Quest 3) |
+| Room setup | Not needed: OpenLink gives SteamVR a hidden play area, so Room Setup does not start, and floor tools such as WayVR's floor fix work |
 | Video (test pattern from the server) | Works: about 65 frames a second at 72 Hz |
-| Games in SteamVR | Connected (`--steamvr`), not yet tried with a headset |
+| Games in SteamVR | Works (`--steamvr`): SteamVR Home and games at 72 Hz |
+| Passthrough | Not yet |
 | Haptics | Not yet |
 | Headset audio and microphone | Not yet |
 | Start with Steam | Plugin updated for the new pairing; untested |

@@ -25,12 +25,20 @@ add_executable(target_test tests/target_test.cpp src/link/link_client.cpp)
 target_include_directories(target_test PRIVATE src)
 target_link_libraries(target_test PRIVATE ${OPENLINK_SOCKET_LIBS})
 
+add_executable(chaperone_test tests/chaperone_test.cpp)
+target_include_directories(chaperone_test PRIVATE src)
+
+add_executable(input_profile_test tests/input_profile_test.cpp)
+target_include_directories(input_profile_test PRIVATE src)
+
 enable_testing()
 add_test(NAME codec_test COMMAND codec_test)
 add_test(NAME pose_math_test COMMAND pose_math_test)
 add_test(NAME target_test COMMAND target_test)
 add_test(NAME rate_control_test COMMAND rate_control_test)
 add_test(NAME exit_watch_test COMMAND exit_watch_test)
+add_test(NAME chaperone_test COMMAND chaperone_test)
+add_test(NAME input_profile_test COMMAND input_profile_test)
 
 # Run by crates/openlink-server/tests/cpp_interop.rs against the real Rust listener (not a ctest:
 # it needs that server side).

@@ -21,6 +21,23 @@ static int failures = 0;
 static bool near(double a, double b) { return std::fabs(a - b) < 1e-6; }
 
 int main() {
+    {  // An offset in the pose's own frame: 10 cm forward of a pose turned 90 degrees left is 10 cm
+       // to the world's left; spinning about +Y, that point moves at w x d.
+        vr::DriverPose_t p{};
+        p.qRotation = {std::cos(0.7853981633974483), 0, std::sin(0.7853981633974483), 0};
+        p.vecPosition[1] = 1.0;
+        p.vecAngularVelocity[1] = 2.0;
+        const double forward[3] = {0, 0, -0.1};
+        openlink::device::offset_local(p, forward);
+        CHECK(std::fabs(p.vecPosition[0] + 0.1) < 1e-9 && std::fabs(p.vecPosition[1] - 1.0) < 1e-9 &&
+              std::fabs(p.vecPosition[2]) < 1e-9);
+        CHECK(std::fabs(p.vecVelocity[0]) < 1e-9 && std::fabs(p.vecVelocity[2] - 0.2) < 1e-9);
+        // Rotating a vector by the identity changes nothing; by 90 degrees about Y, x goes to -z.
+        const double v[3] = {1, 0, 0};
+        double o[3];
+        openlink::device::rotate({std::cos(0.7853981633974483), 0, std::sin(0.7853981633974483), 0}, v, o);
+        CHECK(std::fabs(o[0]) < 1e-9 && std::fabs(o[2] + 1) < 1e-9);
+    }
     // Wire order is x y z w; OpenVR wants w x y z.
     openlink::link::Pose p;
     p.orientation[0] = 0.1f;
@@ -54,8 +71,6 @@ int main() {
     CHECK(trigger_click(true, 0.85f));
     CHECK(!trigger_click(true, 0.8f));
 
-    // The Meta button is not mapped for either hand; the menu candidate is left only.
-    CHECK(kLeftMask.menu == 0x40000000 && kRightMask.menu == 0);
 
     if (failures == 0) std::puts("pose_math_test: ok");
     // Motion: 1 m/s along x over 10 ms steps, and a quarter turn per second about y.
@@ -123,7 +138,7 @@ int main() {
         }
         CHECK(std::fabs(spin + 2.0) < 0.02);
     }
-    CHECK(kLeftMask.system != 0 && kRightMask.system == 0 && kRightMask.meta == 0x01000000 && kLeftMask.meta == 0);
+    CHECK(kLeftMask.system == 0x40000000 && kLeftMask.menu == 0 && kRightMask.system == 0x01000000 && kRightMask.menu == 0);
     {
         openlink::device::HeadHistory h;
         CHECK(!h.at(100).valid);

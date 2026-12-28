@@ -115,10 +115,10 @@ headset's raw bits; the driver maps the known ones to OpenVR components and igno
 |---|---|---|
 | left | `0x100` / `0x200` / `0x400` | X / Y / stick click |
 | right | `0x1` / `0x2` / `0x4` | A / B / stick click |
-| left | `0x0010_0000` | menu: a candidate, not established |
+| left | `0x4000_0000` | menu (games' menu button) |
+| right | `0x0100_0000` | Meta: system button, opens the SteamVR dashboard |
 
-The Meta (system) button is not mapped and is deliberately not exposed to SteamVR; it stays
-available as a raw bit for a future debug menu.
+The Meta bit was seen on one Quest 3 while the button was pressed; the headset passes it on.
 
 `Tracking` may end with a 56-byte tail: for each hand (left, right) a flags u32 (bit 0 = present) and
 six f32, the velocity the headset reports for that controller (angular x y z in rad/s, then linear

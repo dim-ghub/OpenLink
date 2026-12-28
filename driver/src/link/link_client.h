@@ -1,4 +1,5 @@
 #pragma once
+#include <string>
 // Client side of the driver link (docs/driver-link.md): finds the server's per-user token
 // file, connects over loopback, keeps the latest Tracking snapshot and the server state, and
 // sends frames, stream config and haptics. All socket work happens on one background thread;
@@ -84,6 +85,8 @@ bool parse_target(const char* text, size_t len, LinkTarget& out);
 int parse_hint(const char* text, size_t len, const char* key);
 // The same, read from the advertised server's token file.
 int server_hint(const char* key);
+// The folder the link file is in (empty if no home directory is known).
+std::string link_dir();
 
 // True when a server has advertised itself (its token file exists and parses). The driver uses
 // this to stay idle, and not hijack SteamVR, when no OpenLink server is running.
