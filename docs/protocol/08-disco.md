@@ -195,7 +195,9 @@ The tangents set the angular extent of each eye's half of the picture. **[V]**
 - Tracking poses arrive with `timeInSeconds` already on the PC's clock. **[V]**
 
 The struct has further members that have not been needed yet (`recetifyMeshId`, `envBlendMode`,
-and others). **[I]**
+and others). **[I]** `envBlendMode` is a 4-byte `::xrs::XrsEnvironmentBlendMode` (invalid, opaque,
+additive, alpha blend) followed by `passthroughLayerId`, a `uint64_t`; sending additive alone did
+not show the room on one Quest 3. **[I]**
 
 ## Controller input
 

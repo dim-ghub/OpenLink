@@ -25,8 +25,10 @@ pub mod button {
     pub const X: u32 = 0x0000_0100;
     pub const Y: u32 = 0x0000_0200;
     pub const LEFT_STICK: u32 = 0x0000_0400;
-    /// The left controller's menu button. The Meta button never reaches the PC.
+    /// The left controller's menu button.
     pub const MENU: u32 = 0x4000_0000;
+    /// The right controller's Meta button (seen pressed on one Quest 3).
+    pub const META: u32 = 0x0100_0000;
     /// Set with either thumbstick click.
     pub const STICK_CLICK: u32 = 0x8000_0000;
 }

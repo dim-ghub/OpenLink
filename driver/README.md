@@ -77,6 +77,7 @@ The server's `--refresh-hz`, `--video-mbps` and `--eye-size` options override `f
 | `velocity_smoothing` | 0.4 | 0.05 to 1: how quickly the velocity estimate follows new samples (lower is smoother). |
 | `pose_age_compensation` | 1.0 | 0 to 1: how much of a sample's age SteamVR extrapolates over. |
 | `controller_pitch_left_degrees`, `controller_pitch_right_degrees` | 45 | Rotation from the headset's controller grip frame to OpenVR's. |
+| `controller_offset_x_m`, `_y_m`, `_z_m` | 0, 0.024, -0.044 | Where the controller model sits relative to the reported pose, in the controller's frame (right hand; X is mirrored for the left). The default matches Valve's Steam Link. |
 | `quit_after_headset_left_s` | 10 | Close SteamVR this many seconds after the headset ends its session (its Disconnect button). Negative keeps SteamVR running. |
 
 The driver logs `OpenLink input <hand> pressed=0x...` to SteamVR's `vrserver` log whenever a
@@ -91,6 +92,12 @@ hand's pressed buttons change.
   too large is dropped and followed by a keyframe.
 - Display geometry (field of view, no lens distortion) approximates a Quest 3 and is not
   calibrated.
+- The play area given to SteamVR is a hidden 3 m square around where the head first appears
+  (`src/device/chaperone.h`), so SteamVR never asks for Room Setup. It is not the headset's own
+  boundary.
+- The controllers use their own SteamVR type, `openlink_touch`, which games treat as Touch
+  controllers. Its input profile is built at start from SteamVR's own Touch files (none are
+  shipped), with the system button moved from the left menu button to the right Meta button.
 - With several GPUs, the driver uses the first one rather than the one the compositor uses.
 
 ## License

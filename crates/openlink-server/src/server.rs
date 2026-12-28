@@ -756,6 +756,7 @@ fn describe_input(input: &DeviceInput) -> String {
             (button::B | button::Y, upper),
             (button::RIGHT_STICK | button::LEFT_STICK, "stick"),
             (button::MENU, "menu"),
+            (button::META, "meta"),
         ]
         .iter()
         .filter(|(bit, _)| c.buttons & bit != 0)

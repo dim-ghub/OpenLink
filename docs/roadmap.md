@@ -11,8 +11,9 @@ it, so the older Air Link session was removed.
 
 | Area | State |
 | --- | --- |
-| SteamVR driver on Disco | Connected (`--steamvr`, `driver_feed.rs`): pictures, tracking, input and state; tested on loopback only. To check with a headset: which tracking entry is which hand (taken as left first), the vertical flip, and the rendered field of view (Quest 3 lenses plus 15%) |
-| Controller poses | Decoded from the tracking channel with velocities (`reflect::parse_tracking`); entry 0 and 1 are taken as left and right, entry 2 is always empty |
+| SteamVR driver on Disco | Works on one Quest 3 (`--steamvr`, `driver_feed.rs`): SteamVR Home and games at 72 Hz, controllers, the dashboard on the right Meta button. Picture quality and controller prediction are not tuned |
+| Controller poses | Decoded from the tracking channel (`reflect::parse_tracking`): entry 0 is left, 1 right, 2 always empty |
+| Passthrough | Not built. Setting `envBlendMode` in the frame data alone did not show the room (below) |
 | Audio | Not built for Disco |
 | Haptics | Not built for Disco |
 | Hand tracking | The hands and skeleton channels sent nothing in the one recorded session |
@@ -50,3 +51,48 @@ SteamVR does not tell a driver which pose a frame was rendered with through `Pre
 the compositor passes it with each submitted layer, and the driver echoes it with the picture so
 the headset reprojects precisely. Controller velocities come from a least-squares fit over recent
 samples (`driver/src/device/pose_math.h`).
+
+### Field of view
+
+OpenVR's projection gives the top tangent first and the bottom second, with negative meaning up;
+the pictures go to the headset bottom-up, so the vertical pair of the headset's field of view has
+to be swapped (`Display::projection` in `driver/src/driver.cpp`). With the headset's order the
+picture showed an inverted perspective: near things looked small and far ones large.
+
+### Tracking times are on the PC's clock
+
+The headset sends tracking poses with their times already on the PC's clock (it learns the
+offset from the server's clock-sync replies), unlike the picture timing, which is on the
+headset's. Taking the poses' age against the headset clock gave them a wrong age and made
+the controllers float; against the PC clock they are 5 to 6 ms old.
+
+### Controller model
+
+SteamVR draws its Quest controller model from the model's origin. Placed at the pose the headset
+reports, the model sat low and close to the hand. Valve's Steam Link (same model) was compared on
+one Quest 3: the point a twisting wrist turns about lay 2.4 cm lower and 4.4 cm further back in
+the reported frame than in Steam Link's, the same for both hands, and two controllers pressed
+together showed the same relative rotation in both, so Steam Link applies no tilt. The driver now
+moves the model by that offset (`dev::kModelOffset`). The OpenXR grip component in the model file
+did not fit: moving the model by it put the controllers too high and tilted.
+
+### Room Setup and the dashboard button
+
+SteamVR starts Room Setup when the headset has no play area. The driver publishes a hidden 3 m
+play area through `Prop_DriverProvidedChaperoneJson_String` when the headset activates, which
+stops that and lets floor tools (WayVR's floor fix) commit a new floor; without collision bounds
+those commits fail with "Unable to parse perimeter".
+
+The right Meta button reaches the PC (`0x0100_0000` in the device input). SteamVR keeps one input
+profile per controller type and the Oculus driver's wins for `oculus_touch`, so the controllers
+have their own type, `openlink_touch`, in compatibility mode with Touch. Its profile is built at
+start from SteamVR's Touch files, with the system button on the right Meta button.
+
+### Passthrough
+
+The frame data has an `envBlendMode` member (`::xrs::XrsEnvironmentBlendMode`, 4 bytes; the
+headset's enum is invalid, opaque, additive, alpha blend) and a `passthroughLayerId` (`uint64_t`).
+Sending additive in every picture's frame data did not show the room on one Quest 3, so the
+session probably has to enable passthrough first. SteamVR's own room-view button appears when
+the headset sets `Hmd_SupportsChromaKeyPassthrough_Bool` (2119), but it sends the driver no event:
+Steam Link implements an internal interface for it that is not public.

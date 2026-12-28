@@ -328,6 +328,12 @@ bool LinkClient::serve(uintptr_t sock, const LinkTarget& target) {
 }  // namespace openlink::link
 
 namespace openlink::link {
+std::string link_dir() {
+    const std::string path = link_file_path();
+    const size_t slash = path.rfind('/');
+    return slash == std::string::npos ? std::string() : path.substr(0, slash);
+}
+
 bool server_advertised() {
     const std::string path = link_file_path();
     std::string text;
