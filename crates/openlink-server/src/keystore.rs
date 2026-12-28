@@ -1,7 +1,8 @@
-//! Persistent trust record for the paired headset, stored only in per-user
-//! protected storage: the Secret Service (GNOME Keyring, KWallet) via the
-//! `keyring` crate. Nothing here is ever written
-//! to the repository, logs or CI artifacts.
+//! Per-user protected storage for this PC's secrets: the server's TLS private key, which is this
+//! PC's identity to headsets (a Disco headset remembers the certificate made from it and keeps
+//! its own trust; the PC stores nothing about the headset). Kept in the Secret Service (GNOME
+//! Keyring, KWallet) via the `keyring` crate. Nothing here is ever written to the repository,
+//! logs or CI artifacts.
 //!
 //! Headless fallback: a `0600` file in the user's state directory, used only
 //! when the operator explicitly sets `OPENLINK_STORE=file`. It is
@@ -14,82 +15,14 @@ use std::sync::Mutex;
 
 use thiserror::Error;
 
-use crate::pairing_machine::{PairedOutcome, Secret64};
-
 const SERVICE: &str = "openlink";
-const ACCOUNT: &str = "paired-headset";
-const MAGIC: &[u8; 4] = b"ULTR";
-const VERSION: u8 = 1;
-const ENCODED_LEN: usize = 4 + 1 + 32 + 64 + 8;
-
-/// What is remembered about the paired headset.
-#[derive(Clone, PartialEq, Eq)]
-pub struct TrustRecord {
-    pub client_fingerprint: [u8; 32],
-    pub streaming_secret: Secret64,
-    /// Seconds since the Unix epoch when pairing completed.
-    pub paired_at_unix: u64,
-}
-
-impl std::fmt::Debug for TrustRecord {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("TrustRecord(<redacted>)")
-    }
-}
-
-impl TrustRecord {
-    pub fn from_outcome(outcome: &PairedOutcome, paired_at_unix: u64) -> Self {
-        Self {
-            client_fingerprint: outcome.client_fingerprint,
-            streaming_secret: outcome.streaming_secret.clone(),
-            paired_at_unix,
-        }
-    }
-
-    /// First eight hex digits of the fingerprint: enough to tell two pairings
-    /// apart on screen without printing the full identifier.
-    pub fn short_fingerprint(&self) -> String {
-        self.client_fingerprint[..4]
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect()
-    }
-
-    pub fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(ENCODED_LEN);
-        out.extend_from_slice(MAGIC);
-        out.push(VERSION);
-        out.extend_from_slice(&self.client_fingerprint);
-        out.extend_from_slice(&self.streaming_secret.0);
-        out.extend_from_slice(&self.paired_at_unix.to_le_bytes());
-        out
-    }
-
-    pub fn decode(bytes: &[u8]) -> Result<Self, StoreError> {
-        if bytes.len() != ENCODED_LEN || &bytes[..4] != MAGIC {
-            return Err(StoreError::Corrupt("unrecognized record".into()));
-        }
-        if bytes[4] != VERSION {
-            return Err(StoreError::Corrupt(format!(
-                "unsupported record version {}",
-                bytes[4]
-            )));
-        }
-        let arr = |r: std::ops::Range<usize>| &bytes[r];
-        Ok(Self {
-            client_fingerprint: arr(5..37).try_into().expect("32 bytes"),
-            streaming_secret: Secret64(arr(37..101).try_into().expect("64 bytes")),
-            paired_at_unix: u64::from_le_bytes(arr(101..109).try_into().expect("8 bytes")),
-        })
-    }
-}
 
 #[derive(Debug, Error)]
 pub enum StoreError {
     /// Protected storage cannot be used; the message says what to do.
     #[error("{0}")]
     Unavailable(String),
-    #[error("stored pairing is unreadable ({0}); run `openlink forget` and pair again")]
+    #[error("a stored secret is unreadable ({0}); run `openlink forget` and pair again")]
     Corrupt(String),
     #[error("credential storage failed: {0}")]
     Io(String),
@@ -98,8 +31,6 @@ pub enum StoreError {
 /// Which secret a store slot holds. Each slot is a separate OS credential or file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Slot {
-    /// The paired headset's trust record.
-    Trust,
     /// The server's TLS private key.
     ServerKey,
 }
@@ -107,14 +38,12 @@ pub enum Slot {
 impl Slot {
     fn account(self) -> &'static str {
         match self {
-            Slot::Trust => ACCOUNT,
             Slot::ServerKey => "server-identity",
         }
     }
 
     fn file_name(self) -> &'static str {
         match self {
-            Slot::Trust => "trust",
             Slot::ServerKey => "identity",
         }
     }
@@ -128,68 +57,22 @@ pub trait RawStore {
     fn remove(&self) -> Result<bool, StoreError>;
 }
 
-/// Storage for the single paired-headset record.
-pub trait SecretStore {
-    fn load(&self) -> Result<Option<TrustRecord>, StoreError>;
-    fn save(&self, record: &TrustRecord) -> Result<(), StoreError>;
-    /// Returns whether a record existed.
-    fn delete(&self) -> Result<bool, StoreError>;
-}
-
-impl<T: RawStore> SecretStore for T {
-    fn load(&self) -> Result<Option<TrustRecord>, StoreError> {
-        self.get()?.as_deref().map(TrustRecord::decode).transpose()
-    }
-    fn save(&self, record: &TrustRecord) -> Result<(), StoreError> {
-        self.put(&record.encode())
-    }
-    fn delete(&self) -> Result<bool, StoreError> {
-        self.remove()
-    }
-}
-
-/// Adapts a boxed raw store into a trust-record store.
-pub struct TrustStore(pub Box<dyn RawStore>);
-
-impl std::fmt::Debug for TrustStore {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("TrustStore")
-    }
-}
-
-impl SecretStore for TrustStore {
-    fn load(&self) -> Result<Option<TrustRecord>, StoreError> {
-        self.0
-            .get()?
-            .as_deref()
-            .map(TrustRecord::decode)
-            .transpose()
-    }
-    fn save(&self, record: &TrustRecord) -> Result<(), StoreError> {
-        self.0.put(&record.encode())
-    }
-    fn delete(&self) -> Result<bool, StoreError> {
-        self.0.remove()
-    }
-}
-
 /// OS-protected storage.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct KeyringStore {
-    account: Option<String>,
+    account: String,
 }
 
 impl KeyringStore {
-    /// Use a specific account name (a slot, or a test-only name that never touches a real pairing).
+    /// Use a specific account name (a slot, or a test-only name that never touches a real key).
     pub fn with_account(account: impl Into<String>) -> Self {
         Self {
-            account: Some(account.into()),
+            account: account.into(),
         }
     }
 
     fn entry(&self) -> Result<keyring::Entry, StoreError> {
-        keyring::Entry::new(SERVICE, self.account.as_deref().unwrap_or(ACCOUNT))
-            .map_err(map_keyring)
+        keyring::Entry::new(SERVICE, &self.account).map_err(map_keyring)
     }
 }
 
@@ -358,72 +241,19 @@ pub fn open_raw_store(slot: Slot) -> Result<Box<dyn RawStore>, StoreError> {
     }
 }
 
-/// The trust-record store.
-pub fn open_default_store() -> Result<Box<dyn SecretStore>, StoreError> {
-    Ok(Box::new(TrustStore(open_raw_store(Slot::Trust)?)))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn record() -> TrustRecord {
-        TrustRecord {
-            client_fingerprint: [0xab; 32],
-            streaming_secret: Secret64([3; 64]),
-            paired_at_unix: 1_700_000_000,
-        }
-    }
-
     #[test]
-    fn codec_round_trips_and_is_fixed_size() {
-        let bytes = record().encode();
-        assert_eq!(bytes.len(), ENCODED_LEN);
-        assert_eq!(TrustRecord::decode(&bytes).unwrap(), record());
-    }
-
-    #[test]
-    fn decode_rejects_damage() {
-        let good = record().encode();
-        for bad in [
-            vec![],
-            good[..good.len() - 1].to_vec(),
-            [good.clone(), vec![0]].concat(),
-        ] {
-            assert!(matches!(
-                TrustRecord::decode(&bad),
-                Err(StoreError::Corrupt(_))
-            ));
-        }
-        let mut wrong_magic = good.clone();
-        wrong_magic[0] = b'X';
-        assert!(TrustRecord::decode(&wrong_magic).is_err());
-        let mut wrong_version = good;
-        wrong_version[4] = 9;
-        assert!(
-            matches!(TrustRecord::decode(&wrong_version), Err(StoreError::Corrupt(m)) if m.contains("version"))
-        );
-    }
-
-    #[test]
-    fn debug_and_short_fingerprint_do_not_expose_secrets() {
-        let r = record();
-        assert_eq!(format!("{r:?}"), "TrustRecord(<redacted>)");
-        assert_eq!(r.short_fingerprint(), "abababab");
-    }
-
-    #[test]
-    fn memory_store_lifecycle_survives_a_simulated_restart() {
+    fn memory_store_lifecycle() {
         let s = MemoryStore::default();
-        assert!(s.load().unwrap().is_none());
-        s.save(&record()).unwrap();
-        assert_eq!(s.load().unwrap(), Some(record())); // a new process would read the same bytes
-        assert!(s.delete().unwrap());
-        assert!(!s.delete().unwrap());
-        assert!(s.load().unwrap().is_none());
-        s.put_raw(vec![1, 2, 3]);
-        assert!(matches!(s.load(), Err(StoreError::Corrupt(_))));
-        assert!(s.delete().unwrap(), "forget recovers from a corrupt record");
+        assert!(s.get().unwrap().is_none());
+        s.put(&[1, 2, 3]).unwrap();
+        assert_eq!(s.get().unwrap(), Some(vec![1, 2, 3]));
+        assert!(s.remove().unwrap());
+        assert!(!s.remove().unwrap());
+        assert!(s.get().unwrap().is_none());
     }
 
     #[cfg(unix)]
@@ -431,9 +261,9 @@ mod tests {
     fn file_store_is_owner_only_atomic_and_rejects_loose_permissions() {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("openlink-test-{}", std::process::id()));
-        let store = FileStore::new(dir.join("nested").join("trust"));
-        assert!(store.load().unwrap().is_none());
-        store.save(&record()).unwrap();
+        let store = FileStore::new(dir.join("nested").join("identity"));
+        assert!(store.get().unwrap().is_none());
+        store.put(&[7; 40]).unwrap();
         assert_eq!(
             std::fs::metadata(&store.path).unwrap().permissions().mode() & 0o777,
             0o600
@@ -446,10 +276,10 @@ mod tests {
                 & 0o777,
             0o700
         );
-        assert_eq!(store.load().unwrap(), Some(record()));
+        assert_eq!(store.get().unwrap(), Some(vec![7; 40]));
         std::fs::set_permissions(&store.path, std::fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(matches!(store.load(), Err(StoreError::Unavailable(_))));
-        assert!(store.delete().unwrap());
+        assert!(matches!(store.get(), Err(StoreError::Unavailable(_))));
+        assert!(store.remove().unwrap());
         let _ = std::fs::remove_dir_all(dir);
     }
 }
@@ -464,16 +294,11 @@ mod os_store_tests {
     #[ignore = "touches the real OS credential store"]
     fn os_store_round_trip() {
         let store = KeyringStore::with_account(format!("test-{}", std::process::id()));
-        let rec = TrustRecord {
-            client_fingerprint: [7; 32],
-            streaming_secret: Secret64([9; 64]),
-            paired_at_unix: 42,
-        };
-        assert!(store.load().unwrap().is_none());
-        store.save(&rec).unwrap();
-        assert_eq!(store.load().unwrap(), Some(rec));
-        assert!(store.delete().unwrap());
-        assert!(!store.delete().unwrap());
-        assert!(store.load().unwrap().is_none());
+        assert!(store.get().unwrap().is_none());
+        store.put(&[9; 32]).unwrap();
+        assert_eq!(store.get().unwrap(), Some(vec![9; 32]));
+        assert!(store.remove().unwrap());
+        assert!(!store.remove().unwrap());
+        assert!(store.get().unwrap().is_none());
     }
 }

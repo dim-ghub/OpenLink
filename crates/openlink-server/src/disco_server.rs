@@ -3,7 +3,7 @@
 //! Follows `docs/protocol/08-disco.md` (Session). No sockets, clocks or randomness: the caller
 //! passes the time and the per-connection random values. Verification: unit tests with a simulated
 //! headset, an offline replay of a recorded hardware session, and one hardware run through
-//! `disco_cmd::serve_connection` (one Quest 3, December 2026 firmware: pairing request answered,
+//! `server::serve_connection` (one Quest 3, December 2026 firmware: pairing request answered,
 //! moving pictures shown at 72 Hz, head poses decoded from the tracking channel and carried in the
 //! pictures).
 //!
@@ -15,11 +15,11 @@ use std::collections::HashMap;
 
 use openlink_proto::disco::{self, ControlRequest, Message, PAIRING_TOPIC, STATE_TOPIC};
 use openlink_proto::disco_input::{self, DeviceInput};
+use openlink_proto::disco_ripc::Capabilities;
 use openlink_proto::disco_ripc::{self, KIND_CALL, KIND_LOOKUP, KIND_SETUP_BUFFER_STREAM, Packet};
 use openlink_proto::disco_session::{self as session, SESSION_STREAMING, StreamOffer};
 use openlink_proto::disco_video::{self, Picture, PictureConfig};
 use openlink_proto::reflect::{self, FovPort, FrameData, FrameTiming, RenderPose, djb2};
-use openlink_proto::ripc::Capabilities;
 
 /// RUNTIMEIPC topics: on 0 the headset is the server, on 1 the PC is.
 const RIPC_REVERSE_TOPIC: u32 = 0;

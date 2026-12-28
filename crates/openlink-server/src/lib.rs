@@ -1,39 +1,21 @@
-//! OpenLink server: the `openlink` command and the session code behind it.
-//!
-//! Commands without a backing feature fail with an explicit "not implemented"
-//! error and a distinct exit code; they never report success.
+//! OpenLink server: the `openlink` command and the session code behind it (the Disco protocol,
+//! `docs/protocol/08-disco.md`).
 
 #[cfg(not(target_os = "linux"))]
 compile_error!("OpenLink currently supports Linux only.");
 
-pub mod audio_capture;
-pub mod audio_mic;
-pub mod audio_system;
 pub mod cli;
 pub mod commands;
 pub mod console;
-pub mod control_session;
-pub mod correlator;
-pub mod disco_cmd;
 pub mod disco_encoder;
 pub mod disco_server;
 pub mod discovery;
-pub mod driver_feed;
 pub mod driver_link_io;
-pub mod encoder;
-pub mod engine;
 pub mod identity;
-pub mod latency;
-pub mod launch_io;
-pub mod listener;
+pub mod keystore;
 pub mod mdns_io;
-pub mod pair_cmd;
-pub mod pairing_driver;
-pub mod pairing_machine;
-pub mod rate_governor;
+pub mod server;
 pub mod service;
-pub mod supervisor;
-pub mod trust;
 
 use std::process::ExitCode;
 
@@ -55,7 +37,7 @@ pub fn main_entry() -> ExitCode {
     init_logging(cli.log_level);
     let stdout = std::io::stdout();
     let mut out = console::Detached::new(stdout);
-    // Not locked: background threads (USB audio) print to stderr while a command runs.
+    // Not locked: background threads print to stderr while a command runs.
     commands::run(&cli.command, &mut out, &mut std::io::stderr())
 }
 

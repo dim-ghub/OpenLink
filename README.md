@@ -20,29 +20,32 @@ install on the headset. Games run in SteamVR on your Linux PC.
 ## Features
 
 - **Native Air Link protocol.** Your Quest sees the PC in Quick Settings › Quest Link and connects as it
-  would to Meta's software. No sideloaded app, no developer mode.
+  would to Meta's software. No sideloaded app, no developer mode. OpenLink speaks the protocol of the
+  headset software released in December 2026; older headset software is not supported.
 - **SteamVR driver.** Headset, both controllers (buttons, sticks, triggers, touch) and the SteamVR
   dashboard.
 - **Hardware video encoding.** HEVC through VA-API. The compositor renders into DMA-BUF images that the
   encoder reads directly; pictures never go through system memory.
-- **Fits into a Linux desktop.** Pairing credentials live in the Secret Service keyring, and a
+- **Fits into a Linux desktop.** The PC's identity key lives in the Secret Service keyring, and a
   [Millennium](https://steambrew.app) plugin starts OpenLink with Steam and handles pairing from the
   Steam UI.
-- **Safe by default.** No `unsafe` Rust. The pairing code is never written to a log or a file. Credentials
-  stay in your OS's secret storage. Logs go only to stderr.
+- **Safe by default.** No `unsafe` Rust. You confirm pairing on the headset, and the PC never handles the
+  code. Keys stay in your OS's secret storage. Logs go only to stderr.
 
 ## Status
 
 | Feature | Status |
 | --- | --- |
-| Pairing | Works |
-| Head and controller tracking | Works |
-| Video (test pattern from the server) | Works |
-| Games in SteamVR | Driver runs in SteamVR; not yet played with a headset |
-| Reconnecting after a drop | Untested |
-| Haptics | Untested |
-| Headset audio and microphone | Built; untested |
-| Start with Steam | Works (Millennium plugin) |
+| Pairing (confirmed on the headset) | Works |
+| Reconnecting a paired headset | Works |
+| Head tracking | Works |
+| Controller buttons, sticks and triggers | Decoded by the server; not yet passed to SteamVR |
+| Controller tracking | Not yet |
+| Video (test pattern from the server) | Works: about 65 frames a second at 72 Hz |
+| Games in SteamVR | Not yet: the SteamVR driver is not connected to the new protocol |
+| Haptics | Not yet |
+| Headset audio and microphone | Not yet |
+| Start with Steam | Plugin updated for the new pairing; untested |
 
 Tested with a Quest 3 and an AMD GPU. Other Quest models, GPUs and distributions are untested. Reports
 in either direction are welcome.
@@ -55,6 +58,15 @@ Windows and NVIDIA GPUs are not supported at the moment. NVIDIA's VA-API driver 
   best on a wired connection.
 - Steam with SteamVR.
 - A GPU with VA-API HEVC encoding (Mesa on AMD or Intel).
+- For full frame rates over Wi-Fi, BBR congestion control must be allowed (OpenLink asks for it on its
+  own connection and warns when it cannot have it):
+
+  ```bash
+  sudo modprobe tcp_bbr
+  sudo sysctl net.ipv4.tcp_allowed_congestion_control="reno cubic bbr"
+  ```
+
+  These last until reboot; make them permanent the way your distribution does boot settings.
 
 ## Install
 
@@ -88,34 +100,28 @@ There are no packages yet, so build from source.
 ## Usage
 
 **Pair once.** Run the following, then on the Quest open Quick Settings › Quest Link, turn on Air Link and
-pick your PC:
+pick OpenLink. Confirm the code the headset shows there.
 
 ```bash
-openlink pair --driver-link
+openlink pair
 ```
-
-Check that the code on the headset matches the one in your terminal, then confirm on both.
 
 **Then, every time:**
 
 ```bash
-openlink run --driver-link
+openlink run
 ```
 
-Then start SteamVR or a VR game from Steam. `openlink run` waits for the headset, reconnects if the link
-drops, and stops with Ctrl-C.
-
-**Disconnecting.** Choose Exit VR in the SteamVR dashboard's power menu: SteamVR closes and the
-headset leaves the stream. Disconnecting from the headset's own menu closes SteamVR after 10 seconds
-(the driver setting `quit_after_headset_left_s`; negative keeps SteamVR running). Either way
-`openlink run` keeps waiting for the next connection. Neither has been tried on a headset yet.
+`openlink run` waits for a paired headset, serves it again each time it reconnects, and stops with
+Ctrl-C. Until the SteamVR driver is connected, both show a moving test pattern (or a file given with
+`--video`).
 
 Other useful commands:
 
 | Command | What it does |
 | --- | --- |
-| `openlink status` | Show the paired headset |
-| `openlink forget` | Remove the pairing and its credentials |
+| `openlink status` | Show whether this PC has an identity headsets can pair with |
+| `openlink forget` | Delete this PC's identity; every headset must pair again |
 | `openlink service` / `openlink ctl` | Background mode for front ends such as the Steam plugin |
 
 Common options for `pair` and `run`:
@@ -123,9 +129,8 @@ Common options for `pair` and `run`:
 | Option | What it sets |
 | --- | --- |
 | `--refresh-hz 72\|80\|90\|120` | Display refresh rate |
-| `--video-mbps N` | Video bit rate |
-| `--eye-size WxH` | Resolution per eye |
-| `--audio` | Headset audio and microphone |
+| `--bitrate-mbps N` | Test pattern bit rate |
+| `--show-input` | Print controller buttons and touches as they change |
 
 `openlink help run` lists every option.
 
@@ -138,16 +143,17 @@ flowchart LR
     D <--> V[SteamVR and games]
 ```
 
-- The **server** (`crates/`) pairs with the headset over TLS and serves the streaming session: tracking
-  and input in, video, audio and haptics out.
+- The **server** (`crates/`) talks to the headset over one TLS connection: tracking and input in,
+  video out (`docs/protocol/08-disco.md`).
 - The **driver** (`driver/`) presents the headset and controllers to SteamVR. It also takes the
   compositor's frames and encodes them on the GPU.
-- The two talk over a loopback socket that only your user can open.
+- The two talk over a loopback socket that only your user can open. The server does not use this link
+  yet with the new headset protocol.
 
 | Path | Contents |
 | --- | --- |
-| `crates/openlink-proto` | Wire formats: framing, encryption envelope, tracking, audio, video metadata. Pure code with no I/O |
-| `crates/openlink-tls` | The TLS 1.2 server used for pairing |
+| `crates/openlink-proto` | Wire formats: messages, typed encoding, video packets, tracking and input. Pure code with no I/O |
+| `crates/openlink-tls` | The TLS 1.2 server for the headset connection |
 | `crates/openlink-server` | The `openlink` program |
 | `driver/` | The SteamVR driver (C++) |
 | `millennium-plugin/` | Steam integration (Millennium plugin) |

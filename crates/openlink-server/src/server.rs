@@ -1,19 +1,20 @@
-//! `openlink disco`: serve a headset on December 2026 firmware (the Disco protocol) and show it an
-//! HEVC file or a live test pattern.
+//! The OpenLink server: advertise this PC to headsets on the Disco protocol (December 2026
+//! firmware, `docs/protocol/08-disco.md`), accept one TLS connection at a time, run
+//! [`DiscoSession`] and send a picture at each refresh.
 //!
-//! Diagnostic, like the early `--test-image` path: it advertises `_metaal_sp_v1`, accepts one TLS
-//! connection at a time on a single socket, runs [`DiscoSession`] and sends a picture at each
-//! refresh: the file's access units in a loop, or the newest picture from a live ffmpeg pattern
-//! (`disco_encoder`). A file must be side by side (left eye on the left), bottom-up, at the
-//! offered picture size, with no B-frames.
+//! `openlink pair` and `openlink run` drive [`serve`] from the console; `openlink service` drives
+//! it from a background thread through [`Controls`] and [`Notice`]s. The headset keeps the trust:
+//! one that already trusts this PC (by its certificate, made from the key in protected storage)
+//! reconnects by itself, and a new one is answered only while [`Controls::allow_pairing`] is on,
+//! after which the user confirms the code on the headset. The PC never sees or stores that code.
 //!
-//! Verification: [`serve_connection`] (and so [`DiscoSession`]) streamed a moving test file with
-//! predicted pictures to one Quest 3 (December 2026 firmware) at 72 Hz: the headset reported 1666
-//! pictures received, no queue drops; the live pattern was also shown (1088 received, no drops).
-//! Those runs used a test identity the headset already trusted;
-//! the command's own setup (identity from the key store, the advertisement, `--accept-pairing`
-//! with a new headset) was later run by the user: a new pairing confirmed on the headset, then
-//! the live pattern shown.
+//! Pictures come from a [`Source`]: an HEVC file's access units in a loop, or the newest picture
+//! from a live ffmpeg test pattern (`disco_encoder`). A file must be side by side (left eye on
+//! the left), bottom-up, at the offered picture size, with no B-frames.
+//!
+//! Verification: one Quest 3 (December 2026 firmware): a new pairing confirmed on the headset,
+//! reconnects of the paired headset, a moving file and the live pattern at 72 Hz (65 frames a
+//! second shown over eight minutes). The SteamVR driver is not connected to this path yet.
 //!
 //! `--record FILE` writes the headset's tracking and input messages ([`RECORDED_CHANNELS`]) to a
 //! local file, one line each (`time_ms channel hex`), to work out their layout. The file holds
@@ -23,7 +24,7 @@ use std::io::{ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use openlink_proto::disco_input::{Controller, DeviceInput};
 use openlink_proto::disco_session::StreamOffer;
@@ -36,9 +37,8 @@ use crate::disco_encoder::{PatternConfig, PatternEncoder};
 use crate::disco_server::{Config, DiscoSession, Event, RECORDED_CHANNELS};
 use crate::discovery::{Advertisement, DISCO_PROTOCOL_VERSION, Responder, disco_service};
 use crate::identity::{from_key, load_or_create};
-use crate::mdns_io::{MulticastSocket, serve};
-use crate::pair_cmd::{now_unix, resolve_address};
-use crate::trust::{Slot, open_raw_store};
+use crate::keystore::{Slot, open_raw_store};
+use crate::mdns_io::{MulticastSocket, serve as serve_mdns};
 
 /// The certificate's issue time moves in steps this long, so the certificate (which the headset
 /// remembers) stays the same across restarts while staying inside its one-year validity.
@@ -46,22 +46,110 @@ const ISSUE_STEP_S: i64 = 180 * 24 * 3600;
 /// Time on the clock offered to the headset starts here (nanoseconds), as in the tested server.
 const CLOCK_BASE_NS: u64 = 1_000_000_000_000;
 
-/// Options for `openlink disco`.
-#[derive(Debug, Clone)]
-pub struct DiscoArgs {
+/// Server options (`pair`, `run` and `service`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Options {
     pub address: Option<std::net::Ipv4Addr>,
     pub port: u16,
     /// The HEVC file to play, or `None` for the live test pattern.
     pub video: Option<std::path::PathBuf>,
     pub pattern: PatternSettings,
-    pub accept_pairing: bool,
     pub refresh_hz: u32,
     pub width: u32,
     pub height: u32,
     /// Write the headset's tracking and input messages here (see the module notes).
     pub record: Option<std::path::PathBuf>,
-    /// Print controller buttons and touches when they change.
+    /// Report controller buttons and touches when they change.
     pub show_input: bool,
+}
+
+/// Switches a running [`serve`] reads.
+#[derive(Debug, Default)]
+pub struct Controls {
+    /// Ends [`serve`] (after the current connection notices, within a few milliseconds).
+    pub stop: AtomicBool,
+    /// Answer a new headset's pairing request. Read when a headset connects.
+    pub allow_pairing: AtomicBool,
+}
+
+/// What [`serve`] reports, for the console or a front end. Never carries secrets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Notice {
+    /// Advertising on this TCP port; no headset connected.
+    Advertising { port: u16 },
+    /// A headset connected (TLS established).
+    Connected,
+    /// The headset asks to pair: `new` when it does not trust this PC yet; `answered` when the
+    /// session goes ahead (always for a paired headset).
+    PairingRequested { new: bool, answered: bool },
+    /// A pairing exchange ended (`ok`: the headset accepted it).
+    PairingConcluded { ok: bool },
+    /// The first picture was sent.
+    Streaming,
+    /// The connection ended; `error` is `None` for a normal end.
+    ConnectionEnded {
+        pictures: u64,
+        error: Option<String>,
+    },
+    /// A line for the console only (controller input, progress, recording).
+    Line(String),
+}
+
+impl Notice {
+    /// The console line, if any.
+    pub fn line(&self) -> Option<String> {
+        Some(match self {
+            Notice::Advertising { port } => format!(
+                "Advertising on port {port}. In the headset, open Quest Link and select OpenLink."
+            ),
+            Notice::Connected => return None,
+            Notice::PairingRequested { new: false, .. } => "Paired headset connecting.".into(),
+            Notice::PairingRequested { answered: true, .. } => {
+                "A new headset asks to pair: confirm the code on the headset.".into()
+            }
+            Notice::PairingRequested { .. } => {
+                "A new headset asks to pair. To allow it, run `openlink pair` and confirm the code on the headset.".into()
+            }
+            Notice::PairingConcluded { ok: true } => "Pairing completed.".into(),
+            Notice::PairingConcluded { ok: false } => "Pairing ended without success.".into(),
+            Notice::Streaming => "Streaming.".into(),
+            Notice::ConnectionEnded { pictures, error: None } => {
+                format!("Headset disconnected ({pictures} pictures sent).")
+            }
+            Notice::ConnectionEnded { pictures, error: Some(e) } => {
+                format!("Headset connection failed after {pictures} pictures: {e}")
+            }
+            Notice::Line(l) => l.clone(),
+        })
+    }
+}
+
+pub(crate) fn now_unix() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// The address to serve on: the one given, else the local address of the interface the OS would
+/// use to reach another host. A UDP `connect` only picks a route; nothing is sent.
+pub(crate) fn resolve_address(
+    given: Option<std::net::Ipv4Addr>,
+) -> Result<std::net::Ipv4Addr, String> {
+    if let Some(a) = given {
+        return Ok(a);
+    }
+    let probe = std::net::UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, 0))
+        .and_then(|s| {
+            s.connect((std::net::Ipv4Addr::new(192, 0, 2, 1), 9))?;
+            s.local_addr()
+        })
+        .map_err(|e| {
+            format!("cannot work out this PC's network address ({e}); pass `--address`")
+        })?;
+    match probe.ip() {
+        std::net::IpAddr::V4(a) if !a.is_unspecified() && !a.is_loopback() => Ok(a),
+        _ => Err("cannot work out this PC's network address; pass `--address`".into()),
+    }
 }
 
 /// Writes recorded channel messages as text lines, timed from its creation.
@@ -82,7 +170,7 @@ impl Recorder {
             options.mode(0o600);
         }
         let mut r = Self::from_file(options.open(path)?);
-        r.note("openlink disco input recording: time_ms channel payload_hex")?;
+        r.note("openlink input recording: time_ms channel payload_hex")?;
         r.note("holds headset tracking data: keep it private, never commit it")?;
         Ok(r)
     }
@@ -117,7 +205,7 @@ impl Recorder {
 }
 
 /// Encoder settings for the live test pattern.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PatternSettings {
     pub ffmpeg: std::path::PathBuf,
     pub codec: String,
@@ -139,6 +227,39 @@ pub enum Source {
 }
 
 impl Source {
+    /// The source the options ask for: the file, read and split now, or the live pattern.
+    pub fn from_options(opts: &Options) -> Result<Self, String> {
+        if !(1..=120).contains(&opts.refresh_hz) {
+            return Err("the refresh rate must be between 1 and 120".into());
+        }
+        if let Some(path) = &opts.video {
+            let video =
+                std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            let units: Vec<Vec<u8>> = split_access_units(&video)
+                .into_iter()
+                .map(<[u8]>::to_vec)
+                .collect();
+            if units.is_empty() {
+                return Err("the video file is empty".into());
+            }
+            return Ok(Source::File { units, next: 0 });
+        }
+        let config = PatternConfig {
+            ffmpeg: opts.pattern.ffmpeg.clone(),
+            codec: opts.pattern.codec.clone(),
+            width: opts.width,
+            height: opts.height,
+            fps: opts.refresh_hz,
+            bitrate_mbps: opts.pattern.bitrate_mbps,
+        };
+        config.validate()?;
+        Ok(Source::Pattern {
+            config,
+            encoder: None,
+            last: None,
+        })
+    }
+
     /// The picture to send now, if any.
     pub fn picture(&mut self) -> Result<Option<Vec<u8>>, String> {
         match self {
@@ -209,6 +330,7 @@ pub fn issue_time(now_unix: i64) -> i64 {
 /// this installation, and one-way so it reveals nothing about the key. Version 4 layout.
 pub fn endpoint_uuid(server_key: &[u8]) -> ([u8; 16], String) {
     let mut h = Sha256::new();
+    // Fixed label: changing it changes the UUID, and paired headsets would no longer know this PC.
     h.update(b"openlink disco endpoint uuid\0");
     h.update(server_key);
     let d = h.finalize();
@@ -234,51 +356,47 @@ fn random<const N: usize>() -> Result<[u8; N], String> {
     Ok(b)
 }
 
-pub fn disco(args: &DiscoArgs, out: &mut impl Write, err: &mut impl Write) -> u8 {
-    if !(1..=120).contains(&args.refresh_hz) {
-        let _ = writeln!(err, "error: the refresh rate must be between 1 and 120");
-        return EXIT_INVALID_INPUT;
-    }
-    let mut source = match &args.video {
-        Some(path) => {
-            let video = match std::fs::read(path) {
-                Ok(v) => v,
-                Err(e) => {
-                    let _ = writeln!(err, "error: cannot read {}: {e}", path.display());
-                    return EXIT_INVALID_INPUT;
-                }
-            };
-            let units: Vec<Vec<u8>> = split_access_units(&video)
-                .into_iter()
-                .map(<[u8]>::to_vec)
-                .collect();
-            if units.is_empty() {
-                let _ = writeln!(err, "error: the video file is empty");
-                return EXIT_INVALID_INPUT;
-            }
-            Source::File { units, next: 0 }
-        }
-        None => {
-            let config = PatternConfig {
-                ffmpeg: args.pattern.ffmpeg.clone(),
-                codec: args.pattern.codec.clone(),
-                width: args.width,
-                height: args.height,
-                fps: args.refresh_hz,
-                bitrate_mbps: args.pattern.bitrate_mbps,
-            };
-            if let Err(e) = config.validate() {
-                let _ = writeln!(err, "error: {e}");
-                return EXIT_INVALID_INPUT;
-            }
-            Source::Pattern {
-                config,
-                encoder: None,
-                last: None,
-            }
+/// `openlink pair` (`allow_pairing`) and `openlink run`: serve from the console until Ctrl-C.
+pub fn console(
+    opts: &Options,
+    allow_pairing: bool,
+    out: &mut impl Write,
+    err: &mut impl Write,
+) -> u8 {
+    let mut source = match Source::from_options(opts) {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = writeln!(err, "error: {e}");
+            return EXIT_INVALID_INPUT;
         }
     };
-    match run(args, &mut source, out) {
+    let controls = Arc::new(Controls::default());
+    controls
+        .allow_pairing
+        .store(allow_pairing, Ordering::Relaxed);
+    {
+        let controls = Arc::clone(&controls);
+        if let Err(e) = ctrlc::set_handler(move || controls.stop.store(true, Ordering::Relaxed)) {
+            let _ = writeln!(err, "error: cannot install the interrupt handler: {e}");
+            return EXIT_RUNTIME;
+        }
+    }
+    let mut sink = |n: Notice| {
+        if let Notice::Advertising { .. } = n {
+            if allow_pairing {
+                let _ = writeln!(
+                    out,
+                    "Pairing is allowed. Confirm the code the headset shows there. Ctrl-C stops."
+                );
+            } else {
+                let _ = writeln!(out, "Waiting for a paired headset. Ctrl-C stops.");
+            }
+        }
+        if let Some(line) = n.line() {
+            let _ = writeln!(out, "{line}");
+        }
+    };
+    match serve(opts, &mut source, &controls, &mut sink) {
         Ok(()) => 0,
         Err(e) => {
             let _ = writeln!(err, "error: {e}");
@@ -287,8 +405,16 @@ pub fn disco(args: &DiscoArgs, out: &mut impl Write, err: &mut impl Write) -> u8
     }
 }
 
-fn run(args: &DiscoArgs, source: &mut Source, out: &mut impl Write) -> Result<(), String> {
-    let address = resolve_address(args.address)?;
+/// Advertises this PC and serves headsets one connection at a time until [`Controls::stop`].
+/// A connection that fails is reported and the next one is awaited; only setup failures (the key
+/// store, the listening socket, mDNS) end it with an error.
+pub fn serve(
+    opts: &Options,
+    source: &mut Source,
+    controls: &Controls,
+    notify: &mut dyn FnMut(Notice),
+) -> Result<(), String> {
+    let address = resolve_address(opts.address)?;
     let key_store = open_raw_store(Slot::ServerKey).map_err(|e| e.to_string())?;
     drop(load_or_create(key_store.as_ref(), now_unix()).map_err(|e| e.to_string())?);
     let key = key_store
@@ -297,17 +423,11 @@ fn run(args: &DiscoArgs, source: &mut Source, out: &mut impl Write) -> Result<()
         .ok_or("server key missing after creation")?;
     let (uuid, uuid_text) = endpoint_uuid(&key);
 
-    let listener = TcpListener::bind(SocketAddr::from((address, args.port)))
-        .map_err(|e| format!("cannot listen on {address}:{}: {e}", args.port))?;
+    let listener = TcpListener::bind(SocketAddr::from((address, opts.port)))
+        .map_err(|e| format!("cannot listen on {address}:{}: {e}", opts.port))?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
 
-    let stop = Arc::new(AtomicBool::new(false));
-    {
-        let stop = Arc::clone(&stop);
-        ctrlc::set_handler(move || stop.store(true, Ordering::Relaxed))
-            .map_err(|e| format!("cannot install the interrupt handler: {e}"))?;
-    }
     let mut mdns = MulticastSocket::open(address).map_err(|e| {
         format!(
             "cannot open the mDNS socket on {address}: {e}\nhint: the firewall must allow UDP 5353."
@@ -319,38 +439,36 @@ fn run(args: &DiscoArgs, source: &mut Source, out: &mut impl Write) -> Result<()
         address,
         services: vec![service],
     });
+    // The advertiser has its own stop flag: it must end when this function returns for any reason.
+    let mdns_stop = Arc::new(AtomicBool::new(false));
     let advertiser = {
-        let stop = Arc::clone(&stop);
-        std::thread::spawn(move || serve(&mut mdns, &responder, &stop))
+        let stop = Arc::clone(&mdns_stop);
+        std::thread::spawn(move || serve_mdns(&mut mdns, &responder, &stop))
     };
-    let _ = writeln!(
-        out,
-        "Advertising on port {port}. In the headset, open Quest Link and select OpenLink. Ctrl-C stops."
-    );
+    notify(Notice::Advertising { port });
 
     let offer = StreamOffer {
-        refresh_hz: args.refresh_hz,
-        width: args.width,
-        height: args.height,
+        refresh_hz: opts.refresh_hz,
+        width: opts.width,
+        height: opts.height,
         ..StreamOffer::default()
     };
-    let mut recorder = match &args.record {
-        Some(path) => {
-            let r = Recorder::create(path)
-                .map_err(|e| format!("cannot create {}: {e}", path.display()))?;
-            let _ = writeln!(
-                out,
-                "Recording tracking and input ({}) to {}. It holds headset tracking data: keep it private.",
-                RECORDED_CHANNELS.join(", "),
-                path.display()
-            );
-            Some(r)
-        }
-        None => None,
-    };
-    let clock = Instant::now();
     let result = (|| -> Result<(), String> {
-        while !stop.load(Ordering::Relaxed) {
+        let mut recorder = match &opts.record {
+            Some(path) => {
+                let r = Recorder::create(path)
+                    .map_err(|e| format!("cannot create {}: {e}", path.display()))?;
+                notify(Notice::Line(format!(
+                    "Recording tracking and input ({}) to {}. It holds headset tracking data: keep it private.",
+                    RECORDED_CHANNELS.join(", "),
+                    path.display()
+                )));
+                Some(r)
+            }
+            None => None,
+        };
+        let clock = Instant::now();
+        while !controls.stop.load(Ordering::Relaxed) {
             match listener.accept() {
                 Ok((stream, _)) => {
                     let identity =
@@ -360,29 +478,38 @@ fn run(args: &DiscoArgs, source: &mut Source, out: &mut impl Write) -> Result<()
                         uuid_text: uuid_text.clone(),
                         display_name: "OpenLink".into(),
                         offer: offer.clone(),
-                        accept_pairing: args.accept_pairing,
+                        accept_pairing: controls.allow_pairing.load(Ordering::Relaxed),
                         server_random: random()?,
                         system_id: u64::from_le_bytes(random()?),
                         process_id: std::process::id(),
                         record_input: recorder.is_some(),
                     };
                     let randomness = Randomness::generate().map_err(|e| e.to_string())?;
-                    match serve_connection(
+                    let mut pictures = 0;
+                    let outcome = serve_connection(
                         stream,
                         identity,
                         randomness,
                         cfg,
                         source,
-                        args.refresh_hz,
-                        &stop,
+                        opts.refresh_hz,
+                        &controls.stop,
                         clock,
                         recorder.as_mut(),
-                        args.show_input,
-                        out,
-                    ) {
-                        Ok(()) => tracing::info!("headset connection ended"),
+                        opts.show_input,
+                        &mut pictures,
+                        notify,
+                    );
+                    if let Err(e) = &outcome {
                         // Sizes and states only; the error values carry no payload bytes.
-                        Err(e) => tracing::warn!(error = %e, "headset connection failed"),
+                        tracing::warn!(error = %e, "headset connection failed");
+                    }
+                    notify(Notice::ConnectionEnded {
+                        pictures,
+                        error: outcome.err(),
+                    });
+                    if !controls.stop.load(Ordering::Relaxed) {
+                        notify(Notice::Advertising { port });
                     }
                 }
                 Err(e) if e.kind() == ErrorKind::WouldBlock => {
@@ -393,7 +520,7 @@ fn run(args: &DiscoArgs, source: &mut Source, out: &mut impl Write) -> Result<()
         }
         Ok(())
     })();
-    stop.store(true, Ordering::Relaxed);
+    mdns_stop.store(true, Ordering::Relaxed);
     let _ = advertiser.join();
     result
 }
@@ -410,7 +537,8 @@ pub fn serve_connection(
     clock: Instant,
     mut recorder: Option<&mut Recorder>,
     show_input: bool,
-    out: &mut impl Write,
+    sent: &mut u64,
+    notify: &mut dyn FnMut(Notice),
 ) -> Result<(), String> {
     let now_ns = || clock.elapsed().as_nanos() as u64 + CLOCK_BASE_NS;
     let io = |e: std::io::Error| e.to_string();
@@ -435,6 +563,7 @@ pub fn serve_connection(
         .into_session()
         .map_err(|e| format!("TLS handshake: {e}"))?;
     tracing::info!("headset connected (TLS established)");
+    notify(Notice::Connected);
     let mut session = DiscoSession::new(cfg);
     s.set_read_timeout(Some(Duration::from_millis(2)))
         .map_err(io)?;
@@ -443,7 +572,7 @@ pub fn serve_connection(
         .map_err(io)?;
     let period = Duration::from_secs(1) / refresh_hz;
     let mut next_picture = Instant::now();
-    let mut sent = 0u64;
+    *sent = 0;
     let mut reported = std::collections::HashSet::new();
     let mut shown_input = String::new();
     let result = (|| -> Result<(), String> {
@@ -456,10 +585,10 @@ pub fn serve_connection(
                     None
                 };
                 if let Some(m) = picture.and_then(|p| session.picture(&p, now_ns())) {
-                    sent += 1;
+                    *sent += 1;
                     s.write_all(&tls.seal(&m)).map_err(io)?;
-                    if sent == 1 {
-                        let _ = writeln!(out, "Sending pictures.");
+                    if *sent == 1 {
+                        notify(Notice::Streaming);
                         if let Some(r) = recorder.as_deref_mut() {
                             r.note("pictures started").map_err(io)?;
                         }
@@ -472,7 +601,13 @@ pub fn serve_connection(
             let n = match s.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => n,
-                Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                // A signal (Ctrl-C) interrupts the read; the stop flag is checked next time round.
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
+                    ) =>
+                {
                     continue;
                 }
                 Err(e) => return Err(e.to_string()),
@@ -497,13 +632,15 @@ pub fn serve_connection(
                         continue;
                     }
                 }
-                report(&ev, out);
+                if let Some(n) = notice(&ev) {
+                    notify(n);
+                }
             }
             if show_input {
                 if let Some(input) = session.device_input() {
                     let line = describe_input(&input);
                     if line != shown_input {
-                        let _ = writeln!(out, "{line}");
+                        notify(Notice::Line(line.clone()));
                         shown_input = line;
                     }
                 }
@@ -523,7 +660,6 @@ pub fn serve_connection(
         let _ = r.note("connection ended");
         let _ = r.flush();
     }
-    let _ = writeln!(out, "Sent {sent} pictures.");
     result
 }
 
@@ -574,33 +710,32 @@ fn describe_input(input: &DeviceInput) -> String {
     )
 }
 
-fn report(ev: &Event, out: &mut impl Write) {
-    let line = match ev {
+/// The notice for a session event, if any (protocol details go to the debug log only).
+fn notice(ev: &Event) -> Option<Notice> {
+    Some(match ev {
         Event::PairingRequested {
-            auto_confirm: true, ..
-        } => "Paired headset reconnecting.",
-        Event::PairingRequested { answered: true, .. } => {
-            "A new headset asks to pair: confirm the code on the headset."
-        }
-        Event::PairingRequested { .. } => {
-            "A new headset asks to pair. To allow it, restart with --accept-pairing and confirm the code on the headset."
-        }
-        Event::PairingConcluded(Some(2)) => "Pairing completed.",
-        Event::PairingConcluded(_) => "Pairing ended without success.",
+            auto_confirm,
+            answered,
+        } => Notice::PairingRequested {
+            new: !auto_confirm,
+            answered: *answered,
+        },
+        Event::PairingConcluded(result) => Notice::PairingConcluded {
+            ok: *result == Some(2),
+        },
         Event::SessionInvited { .. } | Event::UnknownCall { .. } => {
             tracing::debug!(event = ?ev, "session event");
-            return;
+            return None;
         }
-        Event::PictureChannelReady => "Picture channel ready.",
-        Event::HeadTracking => "Head tracking received.",
-        Event::ControllerInput => "Controller input received.",
-        Event::Disconnected => "The headset ended the session.",
+        Event::PictureChannelReady => Notice::Line("Picture channel ready.".into()),
+        Event::HeadTracking => Notice::Line("Head tracking received.".into()),
+        Event::ControllerInput => Notice::Line("Controller input received.".into()),
+        Event::Disconnected => Notice::Line("The headset ended the session.".into()),
         Event::UnknownControl { topic, version, ty } => {
             tracing::warn!(topic, version, ty, "unanswered control message");
-            return;
+            return None;
         }
-    };
-    let _ = writeln!(out, "{line}");
+    })
 }
 
 #[cfg(test)]

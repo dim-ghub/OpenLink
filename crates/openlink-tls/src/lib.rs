@@ -1,13 +1,11 @@
-//! Sans-IO TLS 1.2 server for the Air Link pairing channel.
+//! Sans-IO TLS 1.2 server for the headset connection.
 //!
 //! The headset speaks `TLS_RSA_WITH_AES_256_GCM_SHA384` with extended master
-//! secret and a client certificate, split across two TCP sockets: it sends its
-//! flight on one socket and expects the server's flight on the other
-//! (`docs/protocol/03-split-tls.md`). Standard TLS libraries cannot
-//! do that, so this crate implements just that one suite as a pure state
-//! machine: feed it the bytes read from the client socket, send the bytes it
-//! returns on the server socket. It never touches sockets, clocks or files, and
-//! its only entropy is injected through [`Randomness`].
+//! secret and a client certificate (`docs/protocol/08-disco.md`, Session). This
+//! crate implements just that one suite as a pure state machine: feed it the
+//! bytes read from the socket, send the bytes it returns. It never touches
+//! sockets, clocks or files, and its only entropy is injected through
+//! [`Randomness`].
 //!
 //! Security notes: a handshake without extended master secret is refused; RSA
 //! premaster decryption uses the `rsa` crate's blinded, implicit-rejection

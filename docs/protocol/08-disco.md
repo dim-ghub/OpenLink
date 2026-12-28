@@ -1,9 +1,10 @@
 # Protocol 08: Disco (December 2026 firmware)
 
-Headset firmware from December 2026 replaces the streaming session described in 05 to 07 with a
-new stack the headset calls Disco. This note covers the typed-message encoding it uses and the
-messages a PC needs to show a picture. Implemented so far by `openlink-proto::reflect`; the
-transport, session setup and channel handshakes are not yet in this repository.
+Headset firmware from December 2026 replaced the older Air Link session with a new stack the
+headset calls Disco; it is the only protocol OpenLink speaks. This note covers the session, the
+typed-message encoding it uses and the messages a PC needs to stream. Implemented by
+`openlink-proto::{disco, reflect, disco_ripc, disco_session, disco_video, disco_input}`,
+`openlink-server::disco_server` (the session) and `openlink-server::server` (sockets).
 
 **Markers:** **[V]** confirmed on one Quest 3 (December 2026 firmware) from a test server;
 **[I]** inferred from the headset's library.
@@ -58,7 +59,7 @@ Everything below was enough to reach streaming with a test server. **[V]** unles
      when both certificates stay the same **[V]**, so the extra buffers are per-session values.
      They are not the plain randoms of the exchange or the pairing request's identifier (tested
      against recorded sessions), so the PC cannot show the code yet.
-5. **RUNTIMEIPC over commlib.** Topics 0 and 1 carry RUNTIMEIPC (see `07-runtimeipc.md`), each
+5. **RUNTIMEIPC over commlib.** Topics 0 and 1 carry RUNTIMEIPC (call header below), each
    message prefixed by `u16 0, u32 header size, u32 0, u64 body size`.
    - The capability handshake: the headset sends kind 1, the PC replies kind 2 with the same
      fields, and the headset confirms with kind 3.
@@ -98,6 +99,34 @@ Everything below was enough to reach streaming with a test server. **[V]** unles
      **[I]**.
    - Then the metadata: `u32 0` followed by an `XrsFrameData` message (below), then the HEVC
      access unit.
+
+## RUNTIMEIPC call header (32 bytes)
+
+| Offset | Size | Field | PC call | Headset reply |
+| --- | --- | --- | --- | --- |
+| 0 | 1 | length byte | `3e` (2 × 31) | `3e` |
+| 1 | 4 | kind | 2 (call) | 2 (response) |
+| 5 | 4 | body size (`B`) | | |
+| 9 | 8 | object handle | session handle | same handle |
+| 17 | 1 | zero | | |
+| 18 | 4 | counter | N | same N |
+| 22 | 4 | method hash | | same hash |
+| 26 | 6 | flags | all zero | byte 27 = 1 |
+
+A reply is matched to its call by (handle, counter). Older headset software uses a 28-byte header
+(length byte `36`, two flag bytes). **[V]**
+
+## Call and reply bodies
+
+- Call: `05 00 | method u32 | 60`, 7 bytes; some methods append a `u32` argument. **[V]**
+- Reply: `05 00 01 | type u32 | data`. The type hash identifies the reply object, not the method.
+  **[V]**
+
+| Method | Reply type | Reply |
+| --- | --- | --- |
+| `0ac30c68` | `4b9dd9b1` | two small constant values (24 bytes) |
+| `be3bd83e` | `b1e632de` | the play-area boundary (below) |
+| `3c15a462` | `f0134527` | a small struct (16 bytes) |
 
 ## RuntimeReflect
 

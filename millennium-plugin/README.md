@@ -1,8 +1,7 @@
 # OpenLink for Millennium
 
 A [Millennium](https://steambrew.app) plugin that starts the OpenLink server when Steam starts and stops it
-when Steam closes. It also adds an **OpenLink** panel to Steam for pairing a headset (with the code check)
-and a few settings.
+when Steam closes. It also adds an **OpenLink** panel to Steam for pairing a headset and a few settings.
 
 The plugin does no streaming itself. It runs the `openlink` program in its background mode
 (`openlink service`) and talks to it with `openlink ctl <request>` over a socket that only your user can
@@ -36,23 +35,22 @@ open (`$XDG_STATE_HOME/openlink/control.sock`, by default `~/.local/state/openli
 
 ## Use
 
-- **Pairing:** open the OpenLink panel and choose **Pair a headset**. On the Quest, open Quick Settings, then
-  Quest Link (Air Link), and pick the PC. The panel shows a code: if it matches the code on the headset,
-  choose **Codes match**. When a headset asks to pair, a Steam notification opens the panel. The
-  notification never contains the code.
-- **Afterwards:** the server waits for the paired headset whenever Steam runs. Start SteamVR or a VR game
-  once the panel says it is streaming.
-- **Settings:** start with Steam, refresh rate and video bit rate. Restart the server from the panel after
-  changing the refresh rate or bit rate.
+- **Pairing:** open the OpenLink panel and choose **Pair a headset**; for the next three minutes a new
+  headset may pair. On the Quest, open Quick Settings, then Quest Link (Air Link), pick OpenLink and
+  confirm the code the headset shows. When a new headset asks to pair while pairing is not allowed, a
+  Steam notification opens the panel.
+- **Afterwards:** the server waits for paired headsets whenever Steam runs. Until the SteamVR driver is
+  connected to the new headset protocol, the headset shows a test pattern, not games.
+- **Settings:** start with Steam and refresh rate. Restart the server from the panel after changing the
+  refresh rate.
 
 Without the plugin, the same mode works from a terminal: run `openlink service`, then from a second terminal
-`openlink ctl status`, `openlink ctl pair`, `openlink ctl confirm`, `openlink ctl reject`, `openlink ctl cancel` and
-`openlink ctl stop`. Each prints one line of JSON.
+`openlink ctl status`, `openlink ctl pair`, `openlink ctl cancel` and `openlink ctl stop`. Each prints one
+line of JSON.
 
 ## Notes
 
-- Neither the service nor the plugin writes the pairing code to a log or a file. The code appears only in
-  the `ctl status` answer while a headset is waiting for confirmation. The plugin throws away the
-  service's own output.
+- The pairing code is shown and confirmed on the headset only; the PC never sees it. The plugin throws
+  away the service's own output.
 - If Steam is force-quit, the server keeps running. Stop it with `openlink ctl stop`, or leave it: the next
   Steam start uses it.
