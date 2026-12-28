@@ -141,6 +141,9 @@ Carried in each video packet's metadata section. The members used so far, in thi
 | `presentIndex` | `uint64_t` |
 | `pcPresentIndex` | `uint64_t` |
 | `targetDeadlineSeconds` | `double` |
+| `targetVsyncSeconds` | `double` |
+| `pcPresentBeginSeconds` | `double` |
+| `estimatedGpuEndSeconds` | `double` |
 
 - `XrsRenderPose` is `orientation` (`::xrs::XrsQuat`: `float x, y, z, w`), then `translation`
   (`::xrs::XrsVector3`: `float x, y, z`), then `double timeInSeconds` (headset clock). **[V]**
@@ -148,9 +151,23 @@ Carried in each video packet's metadata section. The members used so far, in thi
 
 The tangents set the angular extent of each eye's half of the picture. **[V]**
 
-The struct has further timing members that have not been needed yet (`recetifyMeshId`,
-`pcPresentBeginSeconds`, `targetVsyncSeconds`, `estimatedGpuEndSeconds`, `envBlendMode`, and
-others). **[I]**
+- The four timing members are seconds on the **headset's** clock, taken from its clock-sync
+  requests (the request carries the headset's time in nanoseconds at bytes 8..16). The picture
+  packet's timestamp is on the same clock. With the timing members zero or on the PC's clock the
+  headset computed a display time about 1000 s ahead (the PC clock's base), clamped every frame
+  and showed fewer of them (47 against 65 per second at 72 Hz, one Quest 3). Aiming two refresh
+  periods ahead works; the best values are not known. **[V]**
+- Tracking poses arrive with `timeInSeconds` already on the PC's clock. **[V]**
+
+The struct has further members that have not been needed yet (`recetifyMeshId`, `envBlendMode`,
+and others). **[I]**
+
+## Throughput
+
+Pictures travel over the one TCP connection. On one Wi-Fi 6 link (about 1% of segments
+retransmitted) Linux's default CUBIC congestion control kept the window at 10 to 19 segments,
+so pictures left at about 20 Mb/s (18 of 72 per second at 44 Mb/s). With BBR on the socket the
+full 72 per second went out and the headset showed 60 to 72 of them. **[V]**
 
 Other metadata types are rejected for every frame with a hash-mismatch warning, for example
 `highwind::ripc::detail::StreamingMetadata`. The headset then stops returning picture buffers.

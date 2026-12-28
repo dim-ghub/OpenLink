@@ -364,7 +364,19 @@ pub struct FrameData {
     /// Left eye, then right eye.
     pub fov: Option<[FovPort; 2]>,
     pub present_index: u64,
+    /// Timing members, in seconds on the headset's clock (not the PC's). With these on the PC's
+    /// clock or zero, one Quest 3 reported its display time about 1000 s ahead and clamped every
+    /// frame, and showed fewer frames (47 of 72 per second against 65).
+    pub timing: FrameTiming,
+}
+
+/// `XrsFrameData` timing members, in seconds on the headset's clock.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct FrameTiming {
     pub target_deadline_s: f64,
+    pub target_vsync_s: f64,
+    pub pc_present_begin_s: f64,
+    pub estimated_gpu_end_s: f64,
 }
 
 pub const FRAME_DATA_TYPE: &str = "::xrs::XrsFrameData";
@@ -403,7 +415,10 @@ pub fn frame_data(f: &FrameData) -> Vec<u8> {
     }
     s.u64("presentIndex", f.present_index)
         .u64("pcPresentIndex", f.present_index)
-        .f64("targetDeadlineSeconds", f.target_deadline_s);
+        .f64("targetDeadlineSeconds", f.timing.target_deadline_s)
+        .f64("targetVsyncSeconds", f.timing.target_vsync_s)
+        .f64("pcPresentBeginSeconds", f.timing.pc_present_begin_s)
+        .f64("estimatedGpuEndSeconds", f.timing.estimated_gpu_end_s);
     s.message(FRAME_DATA_TYPE)
 }
 
@@ -640,7 +655,12 @@ mod tests {
             render_pose: Some(pose),
             fov: Some([fov, fov]),
             present_index: 42,
-            target_deadline_s: 0.0,
+            timing: FrameTiming {
+                target_deadline_s: 5.5,
+                target_vsync_s: 5.5,
+                pc_present_begin_s: 5.25,
+                estimated_gpu_end_s: 5.25,
+            },
         });
         let recs = v0_message(&m, FRAME_DATA_TYPE).unwrap();
         let rp = v0_records(v0_find(&recs, "::xrs::XrsRenderPose", "renderPose").unwrap()).unwrap();
@@ -664,6 +684,14 @@ mod tests {
             v0_find(&recs, "uint64_t", "presentIndex").unwrap(),
             &42u64.to_le_bytes()
         );
+        for (name, v) in [
+            ("targetDeadlineSeconds", 5.5f64),
+            ("targetVsyncSeconds", 5.5),
+            ("pcPresentBeginSeconds", 5.25),
+            ("estimatedGpuEndSeconds", 5.25),
+        ] {
+            assert_eq!(v0_find(&recs, "double", name).unwrap(), &v.to_le_bytes());
+        }
     }
 
     #[test]

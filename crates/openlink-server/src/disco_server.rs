@@ -17,7 +17,7 @@ use openlink_proto::disco::{self, ControlRequest, Message, PAIRING_TOPIC, STATE_
 use openlink_proto::disco_ripc::{self, KIND_CALL, KIND_LOOKUP, KIND_SETUP_BUFFER_STREAM, Packet};
 use openlink_proto::disco_session::{self as session, SESSION_STREAMING, StreamOffer};
 use openlink_proto::disco_video::{self, Picture, PictureConfig};
-use openlink_proto::reflect::{self, FovPort, FrameData, RenderPose, djb2};
+use openlink_proto::reflect::{self, FovPort, FrameData, FrameTiming, RenderPose, djb2};
 use openlink_proto::ripc::Capabilities;
 
 /// RUNTIMEIPC topics: on 0 the headset is the server, on 1 the PC is.
@@ -127,6 +127,8 @@ pub struct DiscoSession {
     frame: u64,
     events: Vec<Event>,
     recorded: Vec<(String, Vec<u8>)>,
+    /// The headset's clock minus ours (ns), from its clock-sync requests.
+    headset_offset_ns: Option<i64>,
 }
 
 impl DiscoSession {
@@ -145,6 +147,7 @@ impl DiscoSession {
             frame: 0,
             events: Vec::new(),
             recorded: Vec::new(),
+            headset_offset_ns: None,
         }
     }
 
@@ -195,16 +198,25 @@ impl DiscoSession {
             return None;
         }
         let topic = self.picture_topic?;
+        // Times in the frame go on the headset's clock: aim the picture two refresh periods ahead.
+        let headset_now_ns = self.headset_time_ns(now_ns);
+        let now_s = headset_now_ns as f64 / 1e9;
+        let lead_s = 2.0 / f64::from(self.cfg.offer.refresh_hz.max(1));
         let meta = disco_video::metadata_section(&reflect::frame_data(&FrameData {
             render_pose: self.head,
             fov: Some(self.fov),
             present_index: self.frame,
-            target_deadline_s: 0.0,
+            timing: FrameTiming {
+                target_deadline_s: now_s + lead_s,
+                target_vsync_s: now_s + lead_s,
+                pc_present_begin_s: now_s,
+                estimated_gpu_end_s: now_s,
+            },
         }));
         let body = Picture {
             frame_id: self.frame,
             sequence: self.frame,
-            timestamp_ns: now_ns,
+            timestamp_ns: headset_now_ns,
             metadata: &meta,
             config: Some(PictureConfig {
                 width: self.cfg.offer.width as i32,
@@ -216,6 +228,14 @@ impl DiscoSession {
         .ok()?;
         self.frame += 1;
         Some(Message { topic, body }.encode())
+    }
+
+    /// `now_ns` (this side's clock) on the headset's clock, from the newest clock-sync request
+    /// (accurate to the one-way network delay). Unchanged before the first request.
+    pub fn headset_time_ns(&self, now_ns: u64) -> u64 {
+        (now_ns as i64)
+            .saturating_add(self.headset_offset_ns.unwrap_or(0))
+            .max(0) as u64
     }
 
     fn channel_topic(&self, name: &str) -> Option<u32> {
@@ -394,7 +414,13 @@ impl DiscoSession {
             ControlRequest::Connect => {
                 disco::connect_ack(&m.body, &self.cfg.uuid, &self.cfg.display_name).ok()
             }
-            ControlRequest::ClockSync => disco::clock_sync_reply(&m.body, now_ns, now_ns).ok(),
+            ControlRequest::ClockSync => {
+                if let Some(t) = m.body.get(8..16) {
+                    let headset_ns = u64::from_le_bytes(t.try_into().expect("8 bytes"));
+                    self.headset_offset_ns = Some(headset_ns as i64 - now_ns as i64);
+                }
+                disco::clock_sync_reply(&m.body, now_ns, now_ns).ok()
+            }
             ControlRequest::TopicCreate { index } => {
                 return self.topic_create(m, index, now_ns);
             }
@@ -577,6 +603,17 @@ mod tests {
         c.accept_pairing = false;
         let mut s = DiscoSession::new(c);
         assert!(s.receive(&wire, 0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn clock_sync_gives_the_headset_clock() {
+        let mut s = DiscoSession::new(cfg());
+        assert_eq!(s.headset_time_ns(1_000), 1_000);
+        let mut req = control(STATE_TOPIC, 1, 0x30, 16);
+        req.body[8..16].copy_from_slice(&90_000_000_000_000u64.to_le_bytes());
+        let out = decode_all(&s.receive(&req.encode(), 1_000_000_000_000).unwrap());
+        assert_eq!(out.len(), 1, "clock-sync reply");
+        assert_eq!(s.headset_time_ns(1_000_000_000_500), 90_000_000_000_500);
     }
 
     #[test]
