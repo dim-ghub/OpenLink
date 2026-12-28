@@ -96,3 +96,13 @@ Sending additive in every picture's frame data did not show the room on one Ques
 session probably has to enable passthrough first. SteamVR's own room-view button appears when
 the headset sets `Hmd_SupportsChromaKeyPassthrough_Bool` (2119), but it sends the driver no event:
 Steam Link implements an internal interface for it that is not public.
+
+### Picture size
+
+Disco carries a picture as one message, and the 262,140-byte limit of the old Air Link frames does
+not apply. On one Quest 3, with one large picture in twelve at 72 Hz, every picture of 390 KB, 1 MB
+and 1.6 MB was received and decoded (headset log: "Total frames received from ULL", 72 a second).
+From 1 MB on, fewer arrived on time (58 and 51 of 72 a second shown), the time such a picture takes
+over Wi-Fi. The driver's limit is now 700 KB, so a requested 100 Mb/s is no longer cut back
+whenever a scene's pictures approach 255 KB.
+

@@ -1,6 +1,6 @@
 #pragma once
-// Steers the encoder's bit rate so each encoded picture fits one frame to the headset
-// (262,140 bytes) while staying as sharp as the scene allows. The rate drops at once when
+// Steers the encoder's bit rate so each encoded picture stays under a size the link carries in
+// time (kMaxPicture) while staying as sharp as the scene allows. The rate drops at once when
 // pictures get close to the limit and climbs back once they have been comfortably small for a
 // while, so one busy scene does not cost quality for the rest of the session.
 //
@@ -12,12 +12,14 @@
 
 namespace openlink::video {
 
-// Largest picture that is sent: under the 262,140-byte frame payload limit with room to spare.
-constexpr size_t kMaxPicture = 255000;
+// Largest picture that is sent. Disco carries a picture as one message of any size: a Quest 3
+// received and decoded every picture of 390 KB, 1 MB and 1.6 MB (one in twelve, at 72 Hz), but
+// at 1 MB and more it showed fewer of them on time (58 and 51 of 72 a second), the time such a
+// picture takes over Wi-Fi. The old Air Link frame limit was 262,140 bytes.
+constexpr size_t kMaxPicture = 700000;
 
 // The highest average bit rate that is asked for: an average picture of 0.84 of the limit, about
-// 123 Mb/s at 72 Hz and 205 Mb/s at 120 Hz. That leaves little room for peaks; the controller
-// below backs off as soon as a scene produces them.
+// 339 Mb/s at 72 Hz, far above what Wi-Fi carries, so in practice the requested rate.
 inline uint32_t fitting_bitrate_kbps(uint32_t requested_kbps, uint32_t fps) {
     const uint64_t cap = uint64_t(kMaxPicture) * 84 / 100 * 8 * (fps ? fps : 72) / 1000;
     return uint32_t((std::min<uint64_t>)(requested_kbps, cap));
@@ -32,9 +34,9 @@ inline uint32_t vbv_buffer_bytes(uint32_t bitrate_kbps, uint32_t fps) {
 
 class RateController {
 public:
-    static constexpr size_t kTarget = 200000;   // where a too-large picture is steered to
-    static constexpr size_t kNear = 242000;     // above this the rate drops before anything is lost
-    static constexpr size_t kComfort = 222000;  // below this the rate may climb
+    static constexpr size_t kTarget = kMaxPicture * 78 / 100;   // where a too-large picture is steered to
+    static constexpr size_t kNear = kMaxPicture * 95 / 100;     // above this the rate drops before anything is lost
+    static constexpr size_t kComfort = kMaxPicture * 87 / 100;  // below this the rate may climb
     static constexpr uint32_t kMinKbps = 5000;
 
     RateController(uint32_t requested_kbps, uint32_t fps)

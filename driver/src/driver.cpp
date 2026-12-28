@@ -483,8 +483,7 @@ public:
 
         {
             // Picture size per eye, rounded to the encoder's 16-pixel blocks. The headset's panel is
-            // 2064x2208 per eye; larger pictures cost GPU time and need predicted frames to fit the
-            // 262,140-byte frame limit.
+            // 2064x2208 per eye; larger pictures cost GPU time and bit rate.
             int ew = option("eye_width");
             int eh = option("eye_height");
             if (ew < 640 || ew > 4096) ew = 960;

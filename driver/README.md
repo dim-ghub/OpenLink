@@ -87,9 +87,9 @@ hand's pressed buttons change.
 
 - Only the scene layer of each frame is encoded; overlays drawn over a running game (such as the
   SteamVR dashboard) are not composited.
-- A picture is sent as one frame to the headset, at most 262,140 bytes. The bit rate is steered
-  between pictures to stay under that limit (`src/video/rate_control.h`); a picture that is still
-  too large is dropped and followed by a keyframe.
+- A picture is sent as one message, at most 700 KB. The bit rate is steered between pictures to
+  stay under that (`src/video/rate_control.h`); a picture that is still too large is dropped and
+  followed by a keyframe. The headset takes larger pictures, but they take too long over Wi-Fi.
 - Display geometry (field of view, no lens distortion) approximates a Quest 3 and is not
   calibrated.
 - The play area given to SteamVR is a hidden 3 m square around where the head first appears
