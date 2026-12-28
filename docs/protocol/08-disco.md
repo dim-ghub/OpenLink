@@ -39,6 +39,12 @@ Everything below was enough to reach streaming with a test server. **[V]** unles
      160.
    - Clock sync: v1 `0x30` arrives about once a second. The reply is `0x31` with the headset's
      `t0` and the PC's receive and send times, in nanoseconds.
+   - The headset answers each `0x31` with v1 `0x32` (32 bytes, no reply expected): the PC's send
+     time from that `0x31`, then the headset's receive and send times. Together with the time
+     the `0x32` arrives, that is a full four-time exchange, so the PC can measure the round
+     trip and correct the offset for it. On one Quest 3 over Wi-Fi the round trip was 1.8 to
+     9 ms (median 3.3 ms) and the corrected offset differed from the request-only one by about
+     1 ms. **[V]**
    - Topic create: v2 `0x50`, 56 bytes. The reply is v2 `0x51`, 48 bytes: the first 40 request
      bytes echoed, then `u32 maxFragmentSize` (it must be greater than 7, or the headset's process
      aborts), then `u32 topic index`.

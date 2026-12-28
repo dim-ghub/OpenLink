@@ -145,9 +145,15 @@ pub struct DiscoSession {
     input: Option<DeviceInput>,
     /// The current pairing exchange is being answered.
     pairing_answered: bool,
-    /// The headset's clock minus ours (ns), from its clock-sync requests.
+    /// The headset's clock minus ours (ns): from the best recent clock-sync round trip, or
+    /// before the first one completes, from the newest request alone.
     headset_offset_ns: Option<i64>,
+    /// Recent complete clock-sync round trips: `(round trip, offset)` in ns, oldest first.
+    clock_samples: std::collections::VecDeque<(i64, i64)>,
 }
+
+/// Clock-sync round trips kept; the one with the shortest round trip gives the offset.
+const CLOCK_SAMPLES: usize = 16;
 
 impl DiscoSession {
     pub fn new(cfg: Config) -> Self {
@@ -170,6 +176,7 @@ impl DiscoSession {
             input: None,
             pairing_answered: false,
             headset_offset_ns: None,
+            clock_samples: std::collections::VecDeque::new(),
         }
     }
 
@@ -281,8 +288,8 @@ impl DiscoSession {
         Some(Message { topic, body }.encode())
     }
 
-    /// `now_ns` (this side's clock) on the headset's clock, from the newest clock-sync request
-    /// (accurate to the one-way network delay). Unchanged before the first request.
+    /// `now_ns` (this side's clock) on the headset's clock. Unchanged before the first
+    /// clock-sync request.
     pub fn headset_time_ns(&self, now_ns: u64) -> u64 {
         (now_ns as i64)
             .saturating_add(self.headset_offset_ns.unwrap_or(0))
@@ -481,9 +488,20 @@ impl DiscoSession {
             ControlRequest::ClockSync => {
                 if let Some(t) = m.body.get(8..16) {
                     let headset_ns = u64::from_le_bytes(t.try_into().expect("8 bytes"));
-                    self.headset_offset_ns = Some(headset_ns as i64 - now_ns as i64);
+                    // Only a rough offset (off by the one-way delay) until a round trip completes.
+                    if self.clock_samples.is_empty() {
+                        self.headset_offset_ns = Some(headset_ns as i64 - now_ns as i64);
+                    }
                 }
                 disco::clock_sync_reply(&m.body, now_ns, now_ns).ok()
+            }
+            ControlRequest::ClockSyncResult {
+                pc_sent_ns,
+                headset_received_ns,
+                headset_sent_ns,
+            } => {
+                self.clock_round_trip(pc_sent_ns, headset_received_ns, headset_sent_ns, now_ns);
+                None
             }
             ControlRequest::TopicCreate { index } => {
                 return self.topic_create(m, index, now_ns);
@@ -524,6 +542,36 @@ impl DiscoSession {
             }]
         })
         .unwrap_or_default()
+    }
+
+    /// One complete clock-sync exchange: our reply left at `pc_sent`, the headset received it at
+    /// `hs_received` and answered at `hs_sent`, which arrived at `now`. Standard four-time
+    /// estimate; the sample with the shortest round trip among the recent ones is used, since
+    /// queueing delay makes the two directions unequal.
+    fn clock_round_trip(&mut self, pc_sent: u64, hs_received: u64, hs_sent: u64, now: u64) {
+        let (t0, t1, t2, t3) = (
+            pc_sent as i64,
+            hs_received as i64,
+            hs_sent as i64,
+            now as i64,
+        );
+        let rtt = (t3 - t0) - (t2 - t1);
+        if rtt < 0 || t3 < t0 {
+            return;
+        }
+        let offset = ((t1 - t0) + (t2 - t3)) / 2;
+        if self.clock_samples.len() == CLOCK_SAMPLES {
+            self.clock_samples.pop_front();
+        }
+        self.clock_samples.push_back((rtt, offset));
+        if let Some(&(_, best)) = self.clock_samples.iter().min_by_key(|s| s.0) {
+            self.headset_offset_ns = Some(best);
+        }
+    }
+
+    /// The shortest recent clock-sync round trip (ns), once one has completed.
+    pub fn clock_round_trip_ns(&self) -> Option<i64> {
+        self.clock_samples.iter().map(|s| s.0).min()
     }
 
     fn topic_create(&mut self, m: &Message, index: u32, now_ns: u64) -> Vec<Message> {
@@ -703,6 +751,33 @@ mod tests {
         let out = decode_all(&s.receive(&req.encode(), 1_000_000_000_000).unwrap());
         assert_eq!(out.len(), 1, "clock-sync reply");
         assert_eq!(s.headset_time_ns(1_000_000_000_500), 90_000_000_000_500);
+    }
+
+    #[test]
+    fn clock_round_trips_correct_the_offset() {
+        let mut s = DiscoSession::new(cfg());
+        // The headset's clock is 5 s ahead; each direction takes 1 ms, except one slow sample.
+        let ahead = 5_000_000_000u64;
+        let result = |pc_sent: u64, out: u64, back: u64| {
+            let mut m = control(STATE_TOPIC, 1, 0x32, 32);
+            let hs_received = pc_sent + ahead + out;
+            m.body[8..16].copy_from_slice(&pc_sent.to_le_bytes());
+            m.body[16..24].copy_from_slice(&hs_received.to_le_bytes());
+            m.body[24..32].copy_from_slice(&(hs_received + 100).to_le_bytes());
+            (m, pc_sent + out + 100 + back)
+        };
+        let (m, now) = result(10_000_000, 9_000_000, 1_000_000);
+        assert!(s.receive(&m.encode(), now).unwrap().is_empty(), "no answer");
+        assert_eq!(s.clock_round_trip_ns(), Some(10_000_000));
+        let (m, now) = result(20_000_000, 1_000_000, 1_000_000);
+        s.receive(&m.encode(), now).unwrap();
+        assert_eq!(s.clock_round_trip_ns(), Some(2_000_000));
+        assert_eq!(s.headset_time_ns(1_000), 1_000 + ahead);
+        // A later request alone no longer moves the offset.
+        let mut req = control(STATE_TOPIC, 1, 0x30, 16);
+        req.body[8..16].copy_from_slice(&1u64.to_le_bytes());
+        s.receive(&req.encode(), 30_000_000).unwrap();
+        assert_eq!(s.headset_time_ns(1_000), 1_000 + ahead);
     }
 
     #[test]

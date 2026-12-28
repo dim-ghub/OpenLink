@@ -38,6 +38,10 @@ impl Message {
     }
 }
 
+fn le64(b: &[u8], at: usize) -> Option<u64> {
+    Some(u64::from_le_bytes(b.get(at..at + 8)?.try_into().ok()?))
+}
+
 fn le32(b: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(at..at + 4)?.try_into().ok()?))
 }
@@ -165,6 +169,13 @@ pub fn exchanging_cert_ack(meta: &[u8], signature: &[u8], server_random: &[u8; 3
 pub enum ControlRequest {
     Connect,
     ClockSync,
+    /// The headset's answer to a clock-sync reply (v1 type `0x32`, 32 bytes): the PC's send time
+    /// from that reply, then the headset's receive and send times. It needs no answer.
+    ClockSyncResult {
+        pc_sent_ns: u64,
+        headset_received_ns: u64,
+        headset_sent_ns: u64,
+    },
     TopicCreate {
         index: u32,
     },
@@ -193,6 +204,11 @@ pub fn classify(m: &Message) -> Option<ControlRequest> {
     Some(match (m.topic, version, ty) {
         (STATE_TOPIC, 2, 0x10) if len == 208 => ControlRequest::Connect,
         (STATE_TOPIC, 1, 0x30) if len == 16 => ControlRequest::ClockSync,
+        (STATE_TOPIC, 1, 0x32) if len == 32 => ControlRequest::ClockSyncResult {
+            pc_sent_ns: le64(&m.body, 8)?,
+            headset_received_ns: le64(&m.body, 16)?,
+            headset_sent_ns: le64(&m.body, 24)?,
+        },
         (STATE_TOPIC, 2, 0x50) if len == 56 => ControlRequest::TopicCreate {
             index: le32(&m.body, 44)?,
         },
@@ -315,6 +331,18 @@ mod tests {
         assert_eq!(
             classify(&m(STATE_TOPIC, req(1, 0x30, 16))),
             Some(ControlRequest::ClockSync)
+        );
+        let mut r = req(1, 0x32, 32);
+        for (i, v) in [5u64, 7, 9].iter().enumerate() {
+            r[8 + 8 * i..16 + 8 * i].copy_from_slice(&v.to_le_bytes());
+        }
+        assert_eq!(
+            classify(&m(STATE_TOPIC, r)),
+            Some(ControlRequest::ClockSyncResult {
+                pc_sent_ns: 5,
+                headset_received_ns: 7,
+                headset_sent_ns: 9
+            })
         );
         let mut tc = req(2, 0x50, 56);
         tc[44..48].copy_from_slice(&1u32.to_le_bytes());
