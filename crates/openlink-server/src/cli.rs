@@ -203,6 +203,10 @@ pub enum Command {
         width: u32,
         #[arg(long, default_value_t = 1920)]
         height: u32,
+        /// Write the headset's tracking and input messages to this file (to work out their
+        /// layout). It holds headset tracking data: keep it private.
+        #[arg(long)]
+        record: Option<std::path::PathBuf>,
     },
     /// Advertise this PC to headsets over mDNS until interrupted (diagnostic).
     /// Only advertises: nothing accepts connections, so a headset that selects it will fail.
