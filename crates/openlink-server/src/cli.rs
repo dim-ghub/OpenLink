@@ -59,6 +59,9 @@ pub struct StreamArgs {
     /// running yet.
     #[arg(long, requires = "steamvr")]
     pub launch_steamvr: bool,
+    /// Vibrate the controllers in turn every 3 seconds, to check vibration without SteamVR.
+    #[arg(long)]
+    pub test_haptics: bool,
     /// ffmpeg HEVC encoder for the test pattern: `hevc_vaapi` (GPU) or `libx265` (software).
     #[arg(long, default_value = "hevc_vaapi")]
     pub codec: String,
@@ -109,6 +112,7 @@ impl StreamArgs {
             show_input: self.show_input,
             steamvr: self.steamvr,
             launch_steamvr: self.launch_steamvr,
+            test_haptics: self.test_haptics,
         }
     }
 }

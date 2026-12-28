@@ -140,7 +140,12 @@ pub struct DriverFeed {
     launch_steamvr: bool,
     /// When SteamVR was last started.
     launched: Option<Instant>,
+    /// Vibrations from SteamVR not yet sent to the headset.
+    haptics: Vec<openlink_proto::driver_link::Haptic>,
 }
+
+/// Vibrations kept between two polls; more are dropped (SteamVR sends a few per frame at most).
+const MAX_HAPTICS: usize = 64;
 
 impl DriverFeed {
     /// Opens the link and writes the link file into `dir`.
@@ -159,6 +164,7 @@ impl DriverFeed {
             pictures: 0,
             launch_steamvr: false,
             launched: None,
+            haptics: Vec::new(),
         })
     }
 
@@ -168,6 +174,11 @@ impl DriverFeed {
 
     pub fn connected(&self) -> bool {
         self.link.connected()
+    }
+
+    /// The vibrations SteamVR asked for since the last call, oldest first.
+    pub fn take_haptics(&mut self) -> Vec<openlink_proto::driver_link::Haptic> {
+        std::mem::take(&mut self.haptics)
     }
 
     pub fn set_launch_steamvr(&mut self, on: bool) {
@@ -246,8 +257,11 @@ impl DriverFeed {
                         render_pose: f.render_pose.map(render_pose),
                     });
                 }
-                // Vibration is not yet sent to the headset on this protocol.
-                LinkEvent::Haptic(_) => {}
+                LinkEvent::Haptic(h) => {
+                    if self.haptics.len() < MAX_HAPTICS {
+                        self.haptics.push(h);
+                    }
+                }
                 LinkEvent::Bye => lines.push("SteamVR is closing.".into()),
                 LinkEvent::Disconnected => {
                     lines.push("SteamVR driver disconnected.".into());

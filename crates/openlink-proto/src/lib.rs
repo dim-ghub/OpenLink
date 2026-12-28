@@ -14,6 +14,7 @@
 //! - [`mdns`]: the discovery advertisement. [`driver_link`]: the local SteamVR driver link.
 
 pub mod disco;
+pub mod disco_haptics;
 pub mod disco_input;
 pub mod disco_ripc;
 pub mod disco_session;

@@ -227,6 +227,28 @@ impl DiscoSession {
     }
 
     /// Whether the headset is ready for pictures.
+    /// A vibration command for one controller (amplitude 0 stops it), on the haptics channel.
+    /// `None` until the headset has set that channel up.
+    pub fn haptic(
+        &self,
+        hand: openlink_proto::disco_haptics::Hand,
+        amplitude: f32,
+        frequency_hz: f32,
+        now_ns: u64,
+    ) -> Option<Vec<u8>> {
+        let topic = self.channel_topic("HapticChannel")?;
+        let when = self.headset_time_ns(now_ns) as f64 / 1e9;
+        let body =
+            openlink_proto::disco_haptics::simple_haptic(hand, amplitude, frequency_hz, when);
+        Some(
+            Message {
+                topic,
+                body: disco_video::channel_payload(&body),
+            }
+            .encode(),
+        )
+    }
+
     pub fn picture_ready(&self, now_ns: u64) -> bool {
         self.picture_topic.is_some()
             && (self
@@ -403,6 +425,11 @@ impl DiscoSession {
                         self.channels.clear();
                         self.mesh_sent = false;
                     }
+                    tracing::debug!(
+                        name = %setup.stream,
+                        topic = FIRST_CHANNEL_TOPIC + self.channels.len() as u32,
+                        "stream channel"
+                    );
                     self.channels.push(setup.stream.clone());
                     send(
                         m.topic,

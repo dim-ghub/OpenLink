@@ -15,10 +15,9 @@ it, so the older Air Link session was removed.
 | Controller poses | Decoded from the tracking channel (`reflect::parse_tracking`): entry 0 is left, 1 right, 2 always empty |
 | Passthrough | Not built. Setting `envBlendMode` in the frame data alone did not show the room (below) |
 | Audio | Not built for Disco |
-| Haptics | Not built for Disco |
+| Haptics | Commands are built and sent (`disco_haptics.rs`, `--test-haptics`), but the headset does not act on them yet (`08-disco.md`, Haptics) |
 | Hand tracking | The hands and skeleton channels sent nothing in the one recorded session |
 | Pairing code on the PC | The headset shows a code the PC cannot compute yet (`08-disco.md`, step 4); pairing is confirmed on the headset only |
-| An unanswered state message | The headset sends a state-topic message (version 1, type `0x50`) every second that the PC does not answer; meaning unknown |
 | Multi-GPU systems | The driver uses the first GPU, not necessarily the compositor's |
 | Packaging | No distribution packages yet |
 | NVIDIA | Not supported: needs an NVENC path, since NVIDIA's VA-API driver cannot encode |

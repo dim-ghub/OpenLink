@@ -279,3 +279,28 @@ The mesh stream channel accepts a mesh with these members, in order:
 The headset decodes this mesh and logs its vertex and index counts. **[V]** On the display path
 tested, changing the mesh's texture coordinates had no visible effect, so a flat picture does not
 need one. **[V]**
+
+## Haptics: `::xrs::XrsHapticData` (version 2) — not working yet
+
+The headset sets up a `HapticChannel` stream (256-byte buffers, 16 of them) and runs a haptic
+thread that reads `XrsHapticData` and calls VrApi's simple or buffered vibration. Layout, from the
+headset library's type tables **[I]**:
+
+- `XrsHapticData`: `haptic` (`XrsHaptic`), then `pSamples` (`XrsHapticBuffer`).
+- `XrsHaptic`: `type` (4 bytes: 1 simple, 2 buffered), 4 bytes of padding, `commandTimeSec`
+  (double), `deviceType` (4 bytes: 0 left, 1 right, 2 gamepad, refused), 4 bytes of padding,
+  `hapticData` (`std::variant<XrsSimpleHaptic, XrsBufferedHaptic>`).
+- A variant is written as a `u32` size, a `u32` type id of the alternative, then the value.
+  The type id is assumed to be djb2 of the type name **[I]**.
+- `XrsSimpleHaptic`: `float frequency`, `float amplitude`. `XrsBufferedHaptic`: `double
+  playTimeSec`, `uint32_t samplesCount`.
+
+`openlink-proto::disco_haptics` writes simple commands this way and the server sends them on the
+haptic channel's topic (`--test-haptics` pulses the controllers in turn). On one Quest 3 nothing
+happened, with verbose logging on (`setprop log.tag.xrstreaming V`). Not even deliberately
+broken messages or the gamepad device type, which the haptic thread always logs, produced a
+line. The messages are not left queued: 48 over 70 s caused no trouble, but 200 a second ended
+the session within 6 s. So they are taken off the channel but never reach the haptic thread's
+handling. The cause is unknown. Candidates: the variant or outer layout, or the thread having no
+VrApi handle in this mode (it then skips silently).
+

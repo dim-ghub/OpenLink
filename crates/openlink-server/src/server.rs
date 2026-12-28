@@ -67,6 +67,66 @@ pub struct Options {
     pub steamvr: bool,
     /// With `steamvr`: start SteamVR when a headset connects and its driver is not connected.
     pub launch_steamvr: bool,
+    /// Vibrate the controllers in turn every few seconds (to check haptics without SteamVR).
+    pub test_haptics: bool,
+}
+
+/// Vibration commands: SteamVR's (each with a duration) and the test pulses. A simple
+/// vibration lasts until the next command for that hand, so each start is followed by an
+/// amplitude-0 command when its duration ends.
+struct Haptics {
+    stop_at: [Option<Instant>; 2],
+    next_test: Option<Instant>,
+    test_hand: usize,
+}
+
+impl Haptics {
+    /// Test pulses: one hand at a time, this long and this often.
+    const TEST_PULSE: Duration = Duration::from_millis(400);
+    const TEST_EVERY: Duration = Duration::from_secs(3);
+
+    fn new(test: bool) -> Self {
+        Self {
+            stop_at: [None, None],
+            next_test: test.then(Instant::now),
+            test_hand: 0,
+        }
+    }
+
+    /// The commands to send now: `(hand, amplitude, frequency)`.
+    fn due(
+        &mut self,
+        wanted: Vec<openlink_proto::driver_link::Haptic>,
+        now: Instant,
+    ) -> Vec<(openlink_proto::disco_haptics::Hand, f32, f32)> {
+        use openlink_proto::disco_haptics::Hand;
+        let hand = |i: usize| if i == 0 { Hand::Left } else { Hand::Right };
+        let mut out = Vec::new();
+        let mut start = |i: usize, amplitude: f32, frequency: f32, length: Duration| {
+            out.push((hand(i), amplitude, frequency));
+            self.stop_at[i] = Some(now + length);
+        };
+        for h in wanted {
+            let i = usize::from(h.device.min(1));
+            let length = Duration::from_secs_f32(h.duration_s.clamp(0.0, 5.0));
+            start(i, h.amplitude, h.frequency_hz, length);
+        }
+        if let Some(t) = self.next_test {
+            if now >= t {
+                let i = self.test_hand;
+                self.test_hand = 1 - i;
+                self.next_test = Some(now + Self::TEST_EVERY);
+                start(i, 0.6, 160.0, Self::TEST_PULSE);
+            }
+        }
+        for (i, stop) in self.stop_at.iter_mut().enumerate() {
+            if stop.is_some_and(|t| now >= t) && !out.iter().any(|o| o.0 == hand(i)) {
+                *stop = None;
+                out.push((hand(i), 0.0, 0.0));
+            }
+        }
+        out
+    }
 }
 
 /// Switches a running [`serve`] reads.
@@ -540,6 +600,7 @@ pub fn serve(
                         clock,
                         recorder.as_mut(),
                         opts.show_input,
+                        opts.test_haptics,
                         &mut pictures,
                         notify,
                     );
@@ -581,6 +642,7 @@ pub fn serve_connection(
     clock: Instant,
     mut recorder: Option<&mut Recorder>,
     show_input: bool,
+    test_haptics: bool,
     sent: &mut u64,
     notify: &mut dyn FnMut(Notice),
 ) -> Result<(), String> {
@@ -627,8 +689,19 @@ pub fn serve_connection(
     let mut shown_input = String::new();
     let mut headset_ended = false;
     let paced = source.paced();
+    let mut haptics = Haptics::new(test_haptics);
     let result = (|| -> Result<(), String> {
         while !stop.load(Ordering::Relaxed) {
+            let wanted = match &mut *source {
+                Source::Driver(feed) => feed.take_haptics(),
+                _ => Vec::new(),
+            };
+            for (hand, amplitude, frequency) in haptics.due(wanted, Instant::now()) {
+                if let Some(m) = session.haptic(hand, amplitude, frequency, now_ns()) {
+                    tracing::debug!(?hand, amplitude, "vibration");
+                    s.write_all(&tls.seal(&m)).map_err(io)?;
+                }
+            }
             if let Source::Driver(feed) = &mut *source {
                 for line in feed.poll() {
                     notify(Notice::Line(line));
@@ -831,6 +904,36 @@ fn notice(ev: &Event) -> Option<Notice> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn haptics_stop_when_their_duration_ends() {
+        use openlink_proto::disco_haptics::Hand;
+        use openlink_proto::driver_link::Haptic;
+        let t0 = Instant::now();
+        let mut h = Haptics::new(false);
+        let start = h.due(
+            vec![Haptic {
+                device: 1,
+                duration_s: 0.1,
+                frequency_hz: 150.0,
+                amplitude: 0.5,
+            }],
+            t0,
+        );
+        assert_eq!(start, vec![(Hand::Right, 0.5, 150.0)]);
+        assert!(h.due(Vec::new(), t0 + Duration::from_millis(50)).is_empty());
+        let stop = h.due(Vec::new(), t0 + Duration::from_millis(101));
+        assert_eq!(stop, vec![(Hand::Right, 0.0, 0.0)]);
+        assert!(h.due(Vec::new(), t0 + Duration::from_secs(1)).is_empty());
+        // Test pulses alternate hands.
+        let mut t = Haptics::new(true);
+        let t0 = Instant::now();
+        assert_eq!(t.due(Vec::new(), t0)[0].0, Hand::Left);
+        assert_eq!(
+            t.due(Vec::new(), t0 + Haptics::TEST_EVERY)[0].0,
+            Hand::Right
+        );
+    }
 
     #[test]
     fn input_line_names_buttons_and_touches() {
