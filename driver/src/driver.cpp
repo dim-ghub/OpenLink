@@ -189,6 +189,13 @@ public:
         p->SetBoolProperty(c, vr::Prop_HasDisplayComponent_Bool, true);
         p->SetBoolProperty(c, vr::Prop_HasDriverDirectModeComponent_Bool, direct_ != nullptr);
         p->SetBoolProperty(c, vr::Prop_HasVirtualDisplayComponent_Bool, false);
+        // SteamVR puts a still headset into standby after a few seconds and then stops rendering;
+        // without a proximity sensor only movement wakes it. The sensor reads "worn" while the
+        // headset is connected (set_worn).
+        p->SetBoolProperty(c, vr::Prop_ContainsProximitySensor_Bool, true);
+        if (vr::VRDriverInput()->CreateBooleanComponent(c, "/proximity", &proximity_) != vr::VRInputError_None)
+            proximity_ = vr::k_ulInvalidInputComponentHandle;
+        worn_ = false;
         log("OpenLink headset activated.");
         return vr::VRInitError_None;
     }
@@ -201,9 +208,17 @@ public:
     }
     // Linux: the direct-mode component; set before the headset is added.
     void set_direct(vr::IVRDriverDirectModeComponent* direct) { direct_ = direct; }
+    // Whether a headset is connected, as the proximity sensor reports it. Sent on change only.
+    void set_worn(bool worn) {
+        if (!active() || proximity_ == vr::k_ulInvalidInputComponentHandle || worn == worn_) return;
+        worn_ = worn;
+        vr::VRDriverInput()->UpdateBooleanComponent(proximity_, worn, 0);
+    }
 
 private:
     Display display_;
+    vr::VRInputComponentHandle_t proximity_ = vr::k_ulInvalidInputComponentHandle;
+    bool worn_ = false;
     vr::IVRDriverDirectModeComponent* direct_ = nullptr;
 };
 
@@ -475,6 +490,11 @@ public:
             else continue;
             link_.send_haptic(msg);
         }
+        {
+            const auto state = link_.state();
+            headset_.set_worn(state == openlink::link::LinkState::Starting ||
+                              state == openlink::link::LinkState::Streaming);
+        }
         if (exit_watch_.observe(link_.state(), steady_ns())) {
             log("OpenLink: the headset ended the session; closing SteamVR.");
             vr::VREvent_Data_t data{};
@@ -637,19 +657,27 @@ private:
         last_report_ = now;
         if (!display_) return;
         const auto s = display_->stats();
-        char line[384];
+        // Average time per picture in the encoder (import, colour conversion, encode) since the
+        // last report, in milliseconds.
+        const uint64_t pictures = s.encoded + s.failed - last_pictures_;
+        const double encode_ms = pictures ? double(s.encode_ns - last_encode_ns_) / double(pictures) / 1e6 : 0.0;
+        last_pictures_ = s.encoded + s.failed;
+        last_encode_ns_ = s.encode_ns;
+        char line[416];
         std::snprintf(line, sizeof(line),
                       "OpenLink link=%s state=%u present=%llu copied=%llu encoded=%llu sent=%llu dropped=%llu "
-                      "failed=%llu bytes=%llu size=%ux%u format=%u pose_exact=%llu pose_close=%llu pose_estimated=%llu",
+                      "failed=%llu bytes=%llu size=%ux%u format=%u pose_exact=%llu pose_close=%llu pose_estimated=%llu "
+                      "encode_ms=%.1f",
                       link_.connected() ? "up" : "down", unsigned(link_.state()),
                       (unsigned long long)s.presents, (unsigned long long)s.copied,
                       (unsigned long long)s.encoded, (unsigned long long)s.sent,
                       (unsigned long long)s.dropped, (unsigned long long)s.failed, (unsigned long long)s.bytes, s.width, s.height, s.format,
                       (unsigned long long)exact_frames_.load(), (unsigned long long)close_frames_.load(),
-                      (unsigned long long)estimated_frames_.load());
+                      (unsigned long long)estimated_frames_.load(), encode_ms);
         log(line);
     }
 
+    uint64_t last_pictures_ = 0, last_encode_ns_ = 0;
     LinkClient link_;
     std::unique_ptr<Sink> display_;
     Headset headset_;
