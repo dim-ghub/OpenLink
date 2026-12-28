@@ -43,7 +43,10 @@ Everything below was enough to reach streaming with a test server. **[V]** unles
      aborts), then `u32 topic index`.
    - Disconnect: v1 `0x20`; the reply is `0x21`.
 4. **Pairing (topic 206).**
-   - `PairingReq` v3 `0x10` → `PairingAck` v1 `0x11`.
+   - `PairingReq` v3 `0x10` (48 bytes) → `PairingAck` v1 `0x11`. The u32 at byte 12 is
+     `autoConfirm`: 1 when the headset already trusts this PC and will not ask the user. The last
+     16 bytes are the pairing-attempt id. The headset sends version 3 only when the advertised
+     `etv` is new enough (`1.0.0` works; with `0.1.0` it sends an older version). **[V]**
    - `ExchangingCert` v1 `0x20` → `ExchangingCertAck` `0x21`, laid out as
      `u32 metaLen, u32 sigLen, meta, sig, 32-byte server random`. Empty meta and signature are
      accepted; the headset then asks for manual code confirmation.
