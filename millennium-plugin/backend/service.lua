@@ -122,7 +122,9 @@ function M.start()
     if M.running() then
         return true, "already running"
     end
-    local args = " service --refresh-hz " .. tostring(math.floor(tonumber(M.setting("refresh_hz")) or 72))
+    -- SteamVR mode: pictures come from the OpenLink SteamVR driver, which SteamVR loads once it
+    -- starts after the server.
+    local args = " service --steamvr --refresh-hz " .. tostring(math.floor(tonumber(M.setting("refresh_hz")) or 72))
     utils.exec("setsid -f " .. q(bin) .. args .. " </dev/null >/dev/null 2>&1")
     for _ = 1, 20 do
         utils.sleep(100)
